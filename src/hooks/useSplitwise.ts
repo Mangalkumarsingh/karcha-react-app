@@ -125,21 +125,13 @@ export const useRejectInvitation = () => {
   });
 };
 
-// --- Groups Hooks (Offline-First Resilient) ---
+// --- Groups Hooks ---
 export const useMyGroups = () => {
   return useQuery({
     queryKey: queryKeys.groups,
     queryFn: async () => {
-      try {
-        const res = await splitwiseApi.getMyGroups();
-        if (res.data && Array.isArray(res.data)) {
-          await saveStoredGroups(res.data);
-          return res.data;
-        }
-      } catch (err) {
-        console.warn('Backend groups fetch skipped or failed, using local storage.');
-      }
-      return await getStoredGroups();
+      const res = await splitwiseApi.getMyGroups();
+      return res.data ?? [];
     },
     staleTime: 1000 * 60 * 2,
   });
@@ -150,24 +142,8 @@ export const useGroupDetails = (groupId?: string) => {
     queryKey: queryKeys.group(groupId || ''),
     queryFn: async () => {
       if (!groupId) throw new Error('No groupId provided');
-      try {
-        const res = await splitwiseApi.getGroupDetails(groupId);
-        if (res.data) return res.data;
-      } catch (err) {
-        console.warn('Backend group details fetch error, using local fallback.');
-      }
-      const localGroups = await getStoredGroups();
-      const found = localGroups.find((g) => g.id === groupId);
-      if (found) return found;
-      return {
-        id: groupId,
-        name: 'Group',
-        currency: 'INR',
-        memberCount: 1,
-        totalExpenses: 0,
-        currentUserNetBalance: 0,
-        createdAt: new Date().toISOString(),
-      };
+      const res = await splitwiseApi.getGroupDetails(groupId);
+      return res.data;
     },
     enabled: !!groupId,
     staleTime: 1000 * 60 * 2,
@@ -178,19 +154,8 @@ export const useCreateGroup = () => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (payload: CreateGroupPayload) => {
-      try {
-        const res = await splitwiseApi.createGroup(payload);
-        if (res.data && res.data.id) {
-          const current = await getStoredGroups();
-          await saveStoredGroups([res.data, ...current]);
-          return res.data;
-        }
-      } catch (err: any) {
-        console.warn('Backend createGroup unavailable, saving locally:', err.message);
-      }
-      // Guaranteed local creation
-      const localGroup = await createLocalGroup(payload);
-      return localGroup;
+      const res = await splitwiseApi.createGroup(payload);
+      return res.data;
     },
     onSuccess: (newGroup) => {
       queryClient.setQueryData(queryKeys.groups, (old: GroupItem[] | undefined) => {
@@ -316,6 +281,8 @@ export const useDeleteGroup = () => {
     mutationFn: async (groupId: string) => {
       try {
         const res = await splitwiseApi.deleteGroup(groupId);
+        const localGroups = await getStoredGroups();
+        await saveStoredGroups(localGroups.filter((g) => g.id !== groupId));
         return res.data;
       } catch {
         const localGroups = await getStoredGroups();
@@ -324,7 +291,11 @@ export const useDeleteGroup = () => {
         return { success: true, message: 'Group deleted' };
       }
     },
-    onSuccess: () => {
+    onSuccess: (_, groupId) => {
+      queryClient.setQueryData(queryKeys.groups, (old: GroupItem[] | undefined) =>
+        old ? old.filter((g) => g.id !== groupId) : old
+      );
+      queryClient.removeQueries({ queryKey: queryKeys.group(groupId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.groups });
     },
   });
@@ -408,13 +379,15 @@ export const useGroupExpenses = (groupId?: string, page = 0, size = 20) => {
     queryFn: async () => {
       if (!groupId)
         return { content: [], totalElements: 0, totalPages: 1, number: 0 };
-      try {
-        const res = await splitwiseApi.getGroupExpenses(groupId, page, size);
-        if (res.data && res.data.content && res.data.content.length > 0) {
-          return res.data;
+      if (!groupId.startsWith('grp_')) {
+        try {
+          const res = await splitwiseApi.getGroupExpenses(groupId, page, size);
+          if (res.data && res.data.content && res.data.content.length > 0) {
+            return res.data;
+          }
+        } catch (err) {
+          console.warn('Backend expenses fetch error, using local expenses.');
         }
-      } catch (err) {
-        console.warn('Backend expenses fetch error, using local expenses.');
       }
       const local = await getStoredExpenses(groupId);
       return {
@@ -436,13 +409,15 @@ export const useInfiniteGroupExpenses = (groupId?: string, size = 20) => {
       if (!groupId) {
         return { content: [], totalElements: 0, totalPages: 1, number: 0 };
       }
-      try {
-        const res = await splitwiseApi.getGroupExpenses(groupId, pageParam, size);
-        if (res.data && res.data.content) {
-          return res.data;
+      if (!groupId.startsWith('grp_')) {
+        try {
+          const res = await splitwiseApi.getGroupExpenses(groupId, pageParam, size);
+          if (res.data && res.data.content) {
+            return res.data;
+          }
+        } catch (err) {
+          console.warn('Backend paginated expenses fetch error, falling back to local.');
         }
-      } catch (err) {
-        console.warn('Backend paginated expenses fetch error, falling back to local.');
       }
       const local = await getStoredExpenses(groupId);
       const start = pageParam * size;
@@ -518,13 +493,15 @@ export const useAllExpenses = () => {
 
       // 2. Fetch expenses from each group concurrently from backend
       const expensePromises = groups.map(async (g) => {
-        try {
-          const res = await splitwiseApi.getGroupExpenses(g.id, 0, 50);
-          if (res.data?.content && Array.isArray(res.data.content)) {
-            return res.data.content;
+        if (!g.id.startsWith('grp_')) {
+          try {
+            const res = await splitwiseApi.getGroupExpenses(g.id, 0, 50);
+            if (res.data?.content && Array.isArray(res.data.content)) {
+              return res.data.content;
+            }
+          } catch (e) {
+            // If server call fails, fallback to local group expenses
           }
-        } catch (e) {
-          // If server call fails, fallback to local group expenses
         }
         return await getStoredExpenses(g.id);
       });
@@ -805,16 +782,8 @@ export const useRecordSettlement = (groupId: string) => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (payload: SettlementRecordPayload) => {
-      try {
-        const res = await splitwiseApi.recordSettlement(groupId, payload);
-        if (res.data) {
-          await createLocalSettlement(groupId, payload, payload.fromUserId);
-          return res.data;
-        }
-      } catch (err: any) {
-        console.warn('Backend recordSettlement failed or offline, saving locally:', err.message);
-      }
-      return await createLocalSettlement(groupId, payload, payload.fromUserId);
+      const res = await splitwiseApi.recordSettlement(groupId, payload);
+      return res.data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({

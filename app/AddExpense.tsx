@@ -11,6 +11,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -43,6 +44,20 @@ export default function AddExpenseScreen() {
   const [description, setDescription] = useState('');
   const [paidByUserId, setPaidByUserId] = useState<string>('');
   const [selectedParticipants, setSelectedParticipants] = useState<string[]>([]);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  useEffect(() => {
+    const showSub = Keyboard.addListener('keyboardDidShow', (e) => {
+      setKeyboardHeight(e.endCoordinates?.height || 0);
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
   const [splitMode, setSplitMode] = useState<'EQUAL' | 'EXACT' | 'PERCENTAGE'>('EQUAL');
   const [customShares, setCustomShares] = useState<{ [userId: string]: string }>({});
   const [customPercentages, setCustomPercentages] = useState<{ [userId: string]: string }>({});
@@ -260,8 +275,17 @@ export default function AddExpenseScreen() {
         </View>
 
         <ScrollView
-          contentContainerStyle={styles.scrollContent}
+          style={{ flex: 1 }}
+          contentContainerStyle={[
+            styles.scrollContent,
+            Platform.OS === 'android' && keyboardHeight > 0
+              ? { paddingBottom: keyboardHeight + 48 }
+              : null,
+          ]}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          nestedScrollEnabled
+          showsVerticalScrollIndicator={true}
         >
           {/* Group Selector (if multiple groups exist) */}
           <Text style={styles.fieldLabel}>With you and...</Text>

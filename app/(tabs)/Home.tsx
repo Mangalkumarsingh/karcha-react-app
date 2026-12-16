@@ -1,19 +1,28 @@
+import { splitwiseApi } from '@/src/api/splitwiseService';
 import { Color } from '@/src/constants/color';
 import { useAuth } from '@/src/context/AuthContext';
 import {
+  queryKeys,
+  useAddFriendToGroup,
   useAllExpenses,
   useCreateGroup,
+  useFriends,
+  useGroupMembers,
   useMyGroups,
   useMyInvitations,
+  useRequestGroupMemberOtp,
+  useVerifyAndAddGroupMember,
 } from '@/src/hooks/useSplitwise';
 import { GroupItem } from '@/src/types/splitwise';
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   RefreshControl,
@@ -27,15 +36,71 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+function GroupListCard({
+  item,
+  net,
+  onPress,
+}: {
+  item: GroupItem;
+  net: number;
+  onPress: () => void;
+}) {
+  const { data: members } = useGroupMembers(item.id);
+  const memberCount =
+    members && members.length > 0
+      ? members.length
+      : item.members?.length || item.memberCount || 1;
+  const isOwed = net > 0;
+  const isOwing = net < 0;
+
+  return (
+    <TouchableOpacity style={styles.groupCard} activeOpacity={0.7} onPress={onPress}>
+      <View style={styles.groupIconContainer}>
+        <Ionicons name="people" size={24} color={Color.primary} />
+      </View>
+
+      <View style={styles.groupInfo}>
+        <Text style={styles.groupName} numberOfLines={1}>
+          {item.name}
+        </Text>
+        <Text style={styles.groupMeta}>
+          {memberCount} {memberCount === 1 ? 'member' : 'members'} • Total: ₹{item.totalExpenses || 0}
+        </Text>
+      </View>
+
+      <View style={styles.groupBalance}>
+        {isOwed ? (
+          <>
+            <Text style={styles.balanceStatusOwed}>you are owed</Text>
+            <Text style={styles.balanceAmountOwed}>+₹{Math.abs(net).toFixed(2)}</Text>
+          </>
+        ) : isOwing ? (
+          <>
+            <Text style={styles.balanceStatusOwing}>you owe</Text>
+            <Text style={styles.balanceAmountOwing}>-₹{Math.abs(net).toFixed(2)}</Text>
+          </>
+        ) : (
+          <Text style={styles.balanceSettled}>settled up</Text>
+        )}
+      </View>
+    </TouchableOpacity>
+  );
+}
+
 export default function GroupsScreen() {
   const router = useRouter();
   const { user } = useAuth();
+  const queryClient = useQueryClient();
 
   // Queries
   const { data: groups = [], isLoading, isRefetching, refetch } = useMyGroups();
   const { data: invitations = [] } = useMyInvitations();
   const { data: allExpenses = [] } = useAllExpenses();
+  const { data: friends = [], isLoading: loadingFriends, refetch: refetchFriends } = useFriends();
   const createGroupMutation = useCreateGroup();
+  const requestOtpMutation = useRequestGroupMemberOtp();
+  const verifyAndAddMutation = useVerifyAndAddGroupMember();
+  const addFriendMutation = useAddFriendToGroup();
 
   // Local state
   const [searchQuery, setSearchQuery] = useState('');
@@ -43,6 +108,28 @@ export default function GroupsScreen() {
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupDesc, setNewGroupDesc] = useState('');
   const [newGroupCurrency, setNewGroupCurrency] = useState('INR');
+
+  // Group creation member states (supports OTP verification + friend selection + cancel cleanup)
+  const [draftGroupId, setDraftGroupId] = useState<string | null>(null);
+  const [verifiedMembers, setVerifiedMembers] = useState<
+    Array<{ userId: string; name: string; email?: string }>
+  >([]);
+  const [selectedFriendIds, setSelectedFriendIds] = useState<Record<string, boolean>>({});
+  const [memberEmail, setMemberEmail] = useState('');
+  const [memberName, setMemberName] = useState('');
+  const [memberOtp, setMemberOtp] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [resendTimer, setResendTimer] = useState(0);
+  const [isFinalizingGroup, setIsFinalizingGroup] = useState(false);
+  const [isCancellingGroup, setIsCancellingGroup] = useState(false);
+
+  useEffect(() => {
+    if (resendTimer <= 0) return;
+    const interval = setInterval(() => {
+      setResendTimer((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [resendTimer]);
 
   // Helper to extract net balance from either backend PRD specification (`myNetBalance`) or legacy (`currentUserNetBalance`)
   const getGroupNetBalance = (g: GroupItem): number => {
@@ -118,81 +205,208 @@ export default function GroupsScreen() {
     );
   }, [groups, searchQuery]);
 
+  const resetCreateGroupModal = () => {
+    setNewGroupName('');
+    setNewGroupDesc('');
+    setNewGroupCurrency('INR');
+    setDraftGroupId(null);
+    setVerifiedMembers([]);
+    setSelectedFriendIds({});
+    setMemberEmail('');
+    setMemberName('');
+    setMemberOtp('');
+    setOtpSent(false);
+    setResendTimer(0);
+    setModalVisible(false);
+  };
+
+  const handleCancelCreateGroup = async () => {
+    if (isCancellingGroup || isFinalizingGroup) return;
+    if (draftGroupId) {
+      setIsCancellingGroup(true);
+      try {
+        await splitwiseApi.deleteGroup(draftGroupId);
+      } catch (err) {
+        console.warn('Could not delete draft group on cancel:', err);
+      } finally {
+        queryClient.setQueryData(queryKeys.groups, (old: GroupItem[] | undefined) =>
+          old ? old.filter((g) => g.id !== draftGroupId) : old
+        );
+        queryClient.invalidateQueries({ queryKey: queryKeys.groups });
+        setIsCancellingGroup(false);
+      }
+    }
+    resetCreateGroupModal();
+  };
+
+  const ensureDraftGroupId = async (): Promise<string> => {
+    if (draftGroupId) return draftGroupId;
+    const res = await splitwiseApi.createGroup({
+      name: newGroupName.trim() || 'Draft Group',
+      description: newGroupDesc.trim() || undefined,
+      currency: newGroupCurrency,
+    });
+    if (!res.data?.id) {
+      throw new Error('Could not initialize group for member verification');
+    }
+    setDraftGroupId(res.data.id);
+    return res.data.id;
+  };
+
+  const handleRequestMemberOtp = async () => {
+    const trimmedEmail = memberEmail.trim().toLowerCase();
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      Alert.alert('Invalid Email', 'Please enter a valid email address.');
+      return;
+    }
+
+    try {
+      const targetGroupId = await ensureDraftGroupId();
+      const res = await requestOtpMutation.mutateAsync({
+        groupId: targetGroupId,
+        email: trimmedEmail,
+      });
+
+      if (res.alreadyFriend && res.friend) {
+        setSelectedFriendIds((prev) => ({ ...prev, [res.friend!.id]: true }));
+        setMemberEmail('');
+        setMemberName('');
+        setMemberOtp('');
+        setOtpSent(false);
+        if (Platform.OS === 'android') {
+          ToastAndroid.show(`${res.friend.name} selected for group!`, ToastAndroid.SHORT);
+        }
+        return;
+      }
+
+      if (res.requiresOtp) {
+        setOtpSent(true);
+        setResendTimer(res.resendAfterSeconds || 60);
+        if (Platform.OS === 'android') {
+          ToastAndroid.show(res.message || 'Verification code sent to email', ToastAndroid.SHORT);
+        } else {
+          Alert.alert('OTP Sent', res.message || 'Verification code sent to email');
+        }
+      }
+    } catch (err: any) {
+      Alert.alert(
+        'Error',
+        err.response?.data?.message || err.message || 'Failed to send OTP'
+      );
+    }
+  };
+
+  const handleVerifyMemberOtp = async () => {
+    const trimmedEmail = memberEmail.trim().toLowerCase();
+    const trimmedOtp = memberOtp.trim();
+    if (trimmedOtp.length < 4) {
+      Alert.alert('Invalid OTP', 'Please enter the verification code sent to email.');
+      return;
+    }
+    if (!draftGroupId) return;
+
+    try {
+      const res = await verifyAndAddMutation.mutateAsync({
+        groupId: draftGroupId,
+        email: trimmedEmail,
+        otp: trimmedOtp,
+        name: memberName.trim() || undefined,
+      });
+
+      const addedUserId = res?.member?.userId || trimmedEmail;
+      const addedName = res?.member?.name || memberName.trim() || trimmedEmail;
+      setVerifiedMembers((prev) => {
+        if (prev.some((m) => m.userId === addedUserId)) return prev;
+        return [...prev, { userId: addedUserId, name: addedName, email: trimmedEmail }];
+      });
+      setMemberEmail('');
+      setMemberName('');
+      setMemberOtp('');
+      setOtpSent(false);
+      setResendTimer(0);
+      refetchFriends();
+      if (Platform.OS === 'android') {
+        ToastAndroid.show(`${addedName} verified!`, ToastAndroid.SHORT);
+      }
+    } catch (err: any) {
+      Alert.alert(
+        'Verification Failed',
+        err.response?.data?.message || err.message || 'Invalid or expired OTP'
+      );
+    }
+  };
+
+  const toggleFriendSelection = (friendId: string) => {
+    setSelectedFriendIds((prev) => ({
+      ...prev,
+      [friendId]: !prev[friendId],
+    }));
+  };
+
   const handleCreateGroup = async () => {
     if (!newGroupName.trim()) {
       Alert.alert('Required', 'Please enter a group name.');
       return;
     }
 
+    setIsFinalizingGroup(true);
     try {
-      const createdGroup = await createGroupMutation.mutateAsync({
-        name: newGroupName.trim(),
-        description: newGroupDesc.trim() || undefined,
-        currency: newGroupCurrency,
-      });
-      setNewGroupName('');
-      setNewGroupDesc('');
-      setModalVisible(false);
+      let targetGroupId = draftGroupId;
 
-      if (Platform.OS === 'android') {
-        ToastAndroid.show('Group created! Now add members.', ToastAndroid.SHORT);
+      if (targetGroupId) {
+        await splitwiseApi.updateGroup(targetGroupId, {
+          name: newGroupName.trim(),
+          description: newGroupDesc.trim() || undefined,
+        });
+      } else {
+        const createdGroup = await createGroupMutation.mutateAsync({
+          name: newGroupName.trim(),
+          description: newGroupDesc.trim() || undefined,
+          currency: newGroupCurrency,
+        });
+        targetGroupId = createdGroup?.id || null;
       }
 
-      if (createdGroup?.id) {
-        router.push({
-          pathname: '/AddGroupMembers',
-          params: { groupId: createdGroup.id, groupName: createdGroup.name },
-        });
+      if (targetGroupId) {
+        const friendIdsToAdd = Object.keys(selectedFriendIds).filter(
+          (id) => selectedFriendIds[id] && !verifiedMembers.some((m) => m.userId === id)
+        );
+        for (const friendUserId of friendIdsToAdd) {
+          try {
+            await addFriendMutation.mutateAsync({
+              groupId: targetGroupId,
+              friendUserId,
+            });
+          } catch (err) {
+            console.warn('Could not add friend to group:', friendUserId, err);
+          }
+        }
+      }
+
+      queryClient.invalidateQueries({ queryKey: queryKeys.groups });
+      resetCreateGroupModal();
+
+      if (Platform.OS === 'android') {
+        ToastAndroid.show('Group created!', ToastAndroid.SHORT);
       }
     } catch (err: any) {
       Alert.alert(
         'Error',
         err.response?.data?.message || err.message || 'Could not create group'
       );
+    } finally {
+      setIsFinalizingGroup(false);
     }
   };
 
   const renderGroupCard = ({ item }: { item: GroupItem }) => {
     const net = getGroupNetBalance(item);
-    const isOwed = net > 0;
-    const isOwing = net < 0;
-      {console.log("hello", item.totalExpenses)}
     return (
-      <TouchableOpacity
-        style={styles.groupCard}
-        activeOpacity={0.7}
+      <GroupListCard
+        item={item}
+        net={net}
         onPress={() => router.push({ pathname: '/GroupDetail' as any, params: { id: item.id } })}
-      >
-        <View style={styles.groupIconContainer}>
-          <Ionicons name="people" size={24} color={Color.primary} />
-        </View>
-
-        <View style={styles.groupInfo}>
-          <Text style={styles.groupName} numberOfLines={1}>
-            {item.name}
-          </Text>
-           
-          <Text style={styles.groupMeta}>
-            {(item.memberCount ?? item.members?.length ?? 1)} members • Total: ₹{item.totalExpenses || 0}
-          </Text>
-        </View>
-
-        <View style={styles.groupBalance}>
-          {isOwed ? (
-            <>
-              <Text style={styles.balanceStatusOwed}>you are owed</Text>
-              <Text style={styles.balanceAmountOwed}>+₹{Math.abs(net).toFixed(2)}</Text>
-            </>
-          ) : isOwing ? (
-            <>
-              <Text style={styles.balanceStatusOwing}>you owe</Text>
-              <Text style={styles.balanceAmountOwing}>-₹{Math.abs(net).toFixed(2)}</Text>
-            </>
-          ) : (
-            <Text style={styles.balanceSettled}>settled up</Text>
-          )}
-        </View>
-      </TouchableOpacity>
+      />
     );
   };
 {console.log("totalToReceive", totalToReceive)}
@@ -384,24 +598,29 @@ export default function GroupsScreen() {
         visible={modalVisible}
         animationType="slide"
         presentationStyle="fullScreen"
-        onRequestClose={() => setModalVisible(false)}
+        onRequestClose={handleCancelCreateGroup}
       >
         <SafeAreaView style={styles.fullScreenModalContainer} edges={['top', 'bottom', 'left', 'right']}>
           {/* Modal Header */}
           <View style={styles.fullScreenModalHeader}>
             <TouchableOpacity
-              onPress={() => setModalVisible(false)}
+              onPress={handleCancelCreateGroup}
+              disabled={isCancellingGroup || isFinalizingGroup}
               style={styles.modalCloseBtn}
             >
-              <Ionicons name="close" size={26} color={Color.text} />
+              {isCancellingGroup ? (
+                <ActivityIndicator size="small" color={Color.text} />
+              ) : (
+                <Ionicons name="close" size={26} color={Color.text} />
+              )}
             </TouchableOpacity>
             <Text style={styles.fullScreenModalTitle}>Create New Group</Text>
             <TouchableOpacity
               onPress={handleCreateGroup}
-              disabled={createGroupMutation.isPending}
+              disabled={isFinalizingGroup || createGroupMutation.isPending || isCancellingGroup}
               style={styles.modalSaveHeaderBtn}
             >
-              {createGroupMutation.isPending ? (
+              {isFinalizingGroup || createGroupMutation.isPending ? (
                 <ActivityIndicator size="small" color={Color.primary} />
               ) : (
                 <Text style={styles.modalSaveHeaderText}>Save</Text>
@@ -409,68 +628,251 @@ export default function GroupsScreen() {
             </TouchableOpacity>
           </View>
 
-          <ScrollView
-            contentContainerStyle={styles.fullScreenModalScroll}
-            keyboardShouldPersistTaps="handled"
+          <KeyboardAvoidingView
+            style={{ flex: 1 }}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           >
-            <Text style={styles.fieldLabel}>Group Name *</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="e.g. Goa Trip 2026, Flat 402, Friends"
-              placeholderTextColor={Color.textMuted}
-              value={newGroupName}
-              onChangeText={setNewGroupName}
-            />
-
-            <Text style={styles.fieldLabel}>Description (Optional)</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="Short description or purpose..."
-              placeholderTextColor={Color.textMuted}
-              value={newGroupDesc}
-              onChangeText={setNewGroupDesc}
-            />
-
-            <Text style={styles.fieldLabel}>Currency</Text>
-            <View style={styles.currencyRow}>
-              {['INR', 'USD', 'EUR', 'GBP'].map((curr) => (
-                <TouchableOpacity
-                  key={curr}
-                  style={[
-                    styles.currencyChip,
-                    newGroupCurrency === curr && styles.currencyChipActive,
-                  ]}
-                  onPress={() => setNewGroupCurrency(curr)}
-                >
-                  <Text
-                    style={[
-                      styles.currencyChipText,
-                      newGroupCurrency === curr && styles.currencyChipTextActive,
-                    ]}
-                  >
-                    {curr}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-
-
-            <TouchableOpacity
-              style={[
-                styles.modalSubmitBtn,
-                createGroupMutation.isPending && { opacity: 0.7 },
-              ]}
-              onPress={handleCreateGroup}
-              disabled={createGroupMutation.isPending}
+            <ScrollView
+              contentContainerStyle={styles.fullScreenModalScroll}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
             >
-              {createGroupMutation.isPending ? (
-                <ActivityIndicator color={Color.white} />
-              ) : (
-                <Text style={styles.modalSubmitBtnText}>Create Group</Text>
-              )}
-            </TouchableOpacity>
-          </ScrollView>
+              <Text style={styles.fieldLabel}>Group Name *</Text>
+              <TextInput
+                style={styles.modalInput}
+                placeholder="e.g. Goa Trip 2026, Flat 402, Friends"
+                placeholderTextColor={Color.textMuted}
+                value={newGroupName}
+                onChangeText={setNewGroupName}
+              />
+
+              <Text style={styles.fieldLabel}>Description (Optional)</Text>
+              <TextInput
+                style={styles.modalInput}
+                placeholder="Short description or purpose..."
+                placeholderTextColor={Color.textMuted}
+                value={newGroupDesc}
+                onChangeText={setNewGroupDesc}
+              />
+
+              <Text style={styles.fieldLabel}>Currency</Text>
+              <View style={styles.currencyRow}>
+                {['INR', 'USD', 'EUR', 'GBP'].map((curr) => (
+                  <TouchableOpacity
+                    key={curr}
+                    style={[
+                      styles.currencyChip,
+                      newGroupCurrency === curr && styles.currencyChipActive,
+                    ]}
+                    onPress={() => setNewGroupCurrency(curr)}
+                  >
+                    <Text
+                      style={[
+                        styles.currencyChipText,
+                        newGroupCurrency === curr && styles.currencyChipTextActive,
+                      ]}
+                    >
+                      {curr}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* Add Members Section */}
+              <View style={styles.addMemberCard}>
+                <Text style={styles.addMemberTitle}>Add Members (Optional)</Text>
+                <Text style={styles.addMemberSubtitle}>
+                  Verify members by email OTP or pick from your friends. If you cancel group creation, the group will not be created.
+                </Text>
+
+                {verifiedMembers.length > 0 && (
+                  <View style={styles.verifiedChipsWrap}>
+                    {verifiedMembers.map((m) => (
+                      <View key={m.userId} style={styles.verifiedMemberChip}>
+                        <Ionicons name="checkmark-circle" size={16} color={Color.primary} />
+                        <Text style={styles.verifiedMemberChipText} numberOfLines={1}>
+                          {m.name}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                )}
+
+                <Text style={styles.fieldLabel}>Email Address</Text>
+                <TextInput
+                  style={styles.modalInput}
+                  placeholder="friend@example.com"
+                  placeholderTextColor={Color.textMuted}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  value={memberEmail}
+                  onChangeText={(val) => {
+                    setMemberEmail(val);
+                    if (otpSent) {
+                      setOtpSent(false);
+                      setMemberOtp('');
+                    }
+                  }}
+                />
+
+                <Text style={styles.fieldLabel}>Name (Optional)</Text>
+                <TextInput
+                  style={styles.modalInput}
+                  placeholder="e.g. Rahul"
+                  placeholderTextColor={Color.textMuted}
+                  value={memberName}
+                  onChangeText={setMemberName}
+                />
+
+                {!otpSent ? (
+                  <TouchableOpacity
+                    style={[
+                      styles.otpActionBtn,
+                      requestOtpMutation.isPending && { opacity: 0.7 },
+                    ]}
+                    onPress={handleRequestMemberOtp}
+                    disabled={requestOtpMutation.isPending}
+                  >
+                    {requestOtpMutation.isPending ? (
+                      <ActivityIndicator color={Color.primary} size="small" />
+                    ) : (
+                      <>
+                        <Ionicons name="person-add-outline" size={16} color={Color.primary} />
+                        <Text style={styles.otpActionBtnText}>Send Verification OTP</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                ) : (
+                  <View style={styles.otpVerifyBox}>
+                    <Text style={styles.fieldLabel}>Enter OTP *</Text>
+                    <TextInput
+                      style={styles.modalInput}
+                      placeholder="Enter 6-digit OTP"
+                      placeholderTextColor={Color.textMuted}
+                      keyboardType="number-pad"
+                      maxLength={6}
+                      value={memberOtp}
+                      onChangeText={(val) => setMemberOtp(val.replace(/[^0-9]/g, ''))}
+                    />
+                    <TouchableOpacity
+                      style={[
+                        styles.verifyOtpBtn,
+                        verifyAndAddMutation.isPending && { opacity: 0.7 },
+                      ]}
+                      onPress={handleVerifyMemberOtp}
+                      disabled={verifyAndAddMutation.isPending}
+                    >
+                      {verifyAndAddMutation.isPending ? (
+                        <ActivityIndicator color={Color.white} size="small" />
+                      ) : (
+                        <Text style={styles.verifyOtpBtnText}>Verify OTP & Add Member</Text>
+                      )}
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.resendOtpLink}
+                      onPress={handleRequestMemberOtp}
+                      disabled={resendTimer > 0 || requestOtpMutation.isPending}
+                    >
+                      <Text
+                        style={[
+                          styles.resendOtpLinkText,
+                          resendTimer > 0 && { color: Color.textMuted },
+                        ]}
+                      >
+                        {resendTimer > 0 ? `Resend OTP in ${resendTimer}s` : 'Resend OTP'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+
+                {/* Existing Verified Friends */}
+                <View style={styles.friendsSectionHeader}>
+                  <Text style={styles.friendsSectionTitle}>Verified Friends</Text>
+                  {loadingFriends && <ActivityIndicator size="small" color={Color.primary} />}
+                </View>
+
+                {!loadingFriends && friends.length === 0 ? (
+                  <Text style={styles.noFriendsHint}>
+                    No verified friends yet. Verify someone via email above!
+                  </Text>
+                ) : (
+                  friends.map((friend) => {
+                    const isVerifiedAlready = verifiedMembers.some((m) => m.userId === friend.id);
+                    const isSelected = isVerifiedAlready || !!selectedFriendIds[friend.id];
+                    return (
+                      <View key={friend.id} style={styles.friendPickerRow}>
+                        <View style={styles.friendPickerAvatar}>
+                          <Text style={styles.friendPickerAvatarText}>
+                            {(friend.name || friend.email || '?').charAt(0).toUpperCase()}
+                          </Text>
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.friendPickerName} numberOfLines={1}>
+                            {friend.name || 'Friend'}
+                          </Text>
+                          {!!friend.email && (
+                            <Text style={styles.friendPickerEmail} numberOfLines={1}>
+                              {friend.email}
+                            </Text>
+                          )}
+                        </View>
+                        <TouchableOpacity
+                          style={[
+                            styles.friendSelectBtn,
+                            isSelected && styles.friendSelectBtnActive,
+                          ]}
+                          onPress={() => {
+                            if (!isVerifiedAlready) toggleFriendSelection(friend.id);
+                          }}
+                          disabled={isVerifiedAlready}
+                        >
+                          <Text
+                            style={[
+                              styles.friendSelectBtnText,
+                              isSelected && styles.friendSelectBtnTextActive,
+                            ]}
+                          >
+                            {isSelected ? 'Added ✓' : 'Add'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    );
+                  })
+                )}
+              </View>
+
+              <View style={styles.modalActionsRow}>
+                <TouchableOpacity
+                  style={styles.modalCancelBtn}
+                  onPress={handleCancelCreateGroup}
+                  disabled={isCancellingGroup || isFinalizingGroup}
+                >
+                  {isCancellingGroup ? (
+                    <ActivityIndicator color={Color.textSecondary} />
+                  ) : (
+                    <Text style={styles.modalCancelBtnText}>Cancel</Text>
+                  )}
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.modalSubmitBtn,
+                    { flex: 1, marginTop: 0 },
+                    (isFinalizingGroup || createGroupMutation.isPending) && { opacity: 0.7 },
+                  ]}
+                  onPress={handleCreateGroup}
+                  disabled={isFinalizingGroup || createGroupMutation.isPending || isCancellingGroup}
+                >
+                  {isFinalizingGroup || createGroupMutation.isPending ? (
+                    <ActivityIndicator color={Color.white} />
+                  ) : (
+                    <Text style={styles.modalSubmitBtnText}>Create Group</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
+          </KeyboardAvoidingView>
         </SafeAreaView>
       </Modal>
     </SafeAreaView>
@@ -1034,5 +1436,176 @@ const styles = StyleSheet.create({
   removeMemberBtn: {
     padding: 8,
     marginBottom: 16,
+  },
+  addMemberCard: {
+    backgroundColor: Color.background,
+    borderRadius: 14,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: Color.borderLight,
+    marginBottom: 20,
+  },
+  addMemberTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: Color.text,
+    marginBottom: 4,
+  },
+  addMemberSubtitle: {
+    fontSize: 12,
+    color: Color.textSecondary,
+    lineHeight: 17,
+    marginBottom: 14,
+  },
+  verifiedChipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 14,
+  },
+  verifiedMemberChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: Color.primaryLight,
+    borderRadius: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: Color.primary,
+    maxWidth: '100%',
+  },
+  verifiedMemberChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Color.primary,
+  },
+  otpActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderWidth: 1.5,
+    borderColor: Color.primary,
+    backgroundColor: Color.primaryLight,
+    borderRadius: 12,
+    paddingVertical: 12,
+    marginBottom: 16,
+  },
+  otpActionBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Color.primary,
+  },
+  otpVerifyBox: {
+    marginBottom: 14,
+  },
+  verifyOtpBtn: {
+    backgroundColor: Color.primary,
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  verifyOtpBtnText: {
+    color: Color.white,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  resendOtpLink: {
+    alignItems: 'center',
+    paddingVertical: 6,
+  },
+  resendOtpLinkText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Color.primary,
+  },
+  friendsSectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 4,
+    marginBottom: 10,
+  },
+  friendsSectionTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Color.text,
+  },
+  noFriendsHint: {
+    fontSize: 12,
+    color: Color.textMuted,
+    fontStyle: 'italic',
+  },
+  friendPickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderTopColor: Color.borderLight,
+  },
+  friendPickerAvatar: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: Color.primaryLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  friendPickerAvatarText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Color.primary,
+  },
+  friendPickerName: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Color.text,
+  },
+  friendPickerEmail: {
+    fontSize: 12,
+    color: Color.textSecondary,
+  },
+  friendSelectBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: Color.primary,
+    backgroundColor: Color.white,
+  },
+  friendSelectBtnActive: {
+    backgroundColor: Color.primary,
+  },
+  friendSelectBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Color.primary,
+  },
+  friendSelectBtnTextActive: {
+    color: Color.white,
+  },
+  modalActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginTop: 4,
+  },
+  modalCancelBtn: {
+    paddingVertical: 15,
+    paddingHorizontal: 20,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: Color.border,
+    backgroundColor: Color.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalCancelBtnText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: Color.textSecondary,
   },
 });

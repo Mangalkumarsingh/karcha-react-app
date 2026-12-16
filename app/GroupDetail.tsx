@@ -1,21 +1,28 @@
 import { Color } from '@/src/constants/color';
 import { useAuth } from '@/src/context/AuthContext';
 import {
+  useDeleteGroup,
   useGroupBalances,
   useGroupDetails,
   useGroupMembers,
   useInfiniteGroupExpenses,
+  useUpdateGroup,
 } from '@/src/hooks/useSplitwise';
 import { SharedExpense } from '@/src/types/splitwise';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
+  Modal,
+  Platform,
   RefreshControl,
   StyleSheet,
   Text,
+  TextInput,
+  ToastAndroid,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -54,6 +61,13 @@ export default function GroupDetailScreen() {
     hasNextPage,
     isFetchingNextPage,
   } = useInfiniteGroupExpenses(id, 20);
+
+  const updateGroupMutation = useUpdateGroup(id || '');
+  const deleteGroupMutation = useDeleteGroup();
+
+  const [menuVisible, setMenuVisible] = useState(false);
+  const [renameModalVisible, setRenameModalVisible] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
 
   // Flatten all paginated expense pages
   const allExpenses: SharedExpense[] = useMemo(() => {
@@ -119,6 +133,63 @@ export default function GroupDetailScreen() {
     } else {
       router.replace('/(tabs)/Home' as any);
     }
+  };
+
+  const handleOpenRename = () => {
+    setMenuVisible(false);
+    setRenameValue(group?.name || '');
+    setRenameModalVisible(true);
+  };
+
+  const handleConfirmRename = async () => {
+    const trimmed = renameValue.trim();
+    if (!trimmed) {
+      Alert.alert('Required', 'Please enter a group name.');
+      return;
+    }
+    try {
+      await updateGroupMutation.mutateAsync({ name: trimmed });
+      setRenameModalVisible(false);
+      refetchGroup();
+      if (Platform.OS === 'android') {
+        ToastAndroid.show('Group renamed', ToastAndroid.SHORT);
+      }
+    } catch (err: any) {
+      Alert.alert(
+        'Error',
+        err.response?.data?.message || err.message || 'Could not rename group'
+      );
+    }
+  };
+
+  const handleConfirmDelete = () => {
+    setMenuVisible(false);
+    Alert.alert(
+      'Delete Group',
+      `Are you sure you want to delete "${group?.name || 'this group'}"? This action cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            if (!id) return;
+            try {
+              await deleteGroupMutation.mutateAsync(id);
+              if (Platform.OS === 'android') {
+                ToastAndroid.show('Group deleted', ToastAndroid.SHORT);
+              }
+              router.replace('/(tabs)/Home' as any);
+            } catch (err: any) {
+              Alert.alert(
+                'Error',
+                err.response?.data?.message || err.message || 'Could not delete group'
+              );
+            }
+          },
+        },
+      ]
+    );
   };
 
   const getInitials = (name?: string) => {
@@ -416,7 +487,7 @@ export default function GroupDetailScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
-      {/* Top Header: ONLY Back Arrow at Top-Left */}
+      {/* Top Header: Back Arrow at Top-Left & Group Options at Top-Right */}
       <View style={styles.topHeader}>
         <TouchableOpacity
           style={styles.backButton}
@@ -425,6 +496,15 @@ export default function GroupDetailScreen() {
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
         >
           <Ionicons name="arrow-back" size={24} color={Color.text} />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.backButton}
+          onPress={() => setMenuVisible(true)}
+          activeOpacity={0.7}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+        >
+          <Ionicons name="ellipsis-vertical" size={22} color={Color.text} />
         </TouchableOpacity>
       </View>
 
@@ -467,6 +547,85 @@ export default function GroupDetailScreen() {
         <Ionicons name="receipt" size={20} color={Color.white} />
         <Text style={styles.fabText}>Add Expense</Text>
       </TouchableOpacity>
+
+      {/* Group Options Modal (Rename / Delete) */}
+      <Modal
+        visible={menuVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setMenuVisible(false)}
+      >
+        <TouchableOpacity
+          style={styles.menuOverlay}
+          activeOpacity={1}
+          onPress={() => setMenuVisible(false)}
+        >
+          <View style={styles.menuCard}>
+            <Text style={styles.menuTitle} numberOfLines={1}>
+              {group?.name || 'Group Options'}
+            </Text>
+
+            <TouchableOpacity style={styles.menuItem} onPress={handleOpenRename}>
+              <Ionicons name="create-outline" size={20} color={Color.text} />
+              <Text style={styles.menuItemText}>Rename Group</Text>
+            </TouchableOpacity>
+
+            <View style={styles.menuDivider} />
+
+            <TouchableOpacity style={styles.menuItem} onPress={handleConfirmDelete}>
+              <Ionicons name="trash-outline" size={20} color={Color.negative} />
+              <Text style={[styles.menuItemText, { color: Color.negative }]}>
+                Delete Group
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </TouchableOpacity>
+      </Modal>
+
+      {/* Rename Group Modal */}
+      <Modal
+        visible={renameModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setRenameModalVisible(false)}
+      >
+        <View style={styles.renameOverlay}>
+          <View style={styles.renameCard}>
+            <Text style={styles.renameTitle}>Rename Group</Text>
+            <TextInput
+              style={styles.renameInput}
+              placeholder="Enter new group name"
+              placeholderTextColor={Color.textMuted}
+              value={renameValue}
+              onChangeText={setRenameValue}
+              autoFocus
+            />
+            <View style={styles.renameActions}>
+              <TouchableOpacity
+                style={styles.renameCancelBtn}
+                onPress={() => setRenameModalVisible(false)}
+                disabled={updateGroupMutation.isPending}
+              >
+                <Text style={styles.renameCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.renameSaveBtn,
+                  updateGroupMutation.isPending && { opacity: 0.7 },
+                ]}
+                onPress={handleConfirmRename}
+                disabled={updateGroupMutation.isPending}
+              >
+                {updateGroupMutation.isPending ? (
+                  <ActivityIndicator size="small" color={Color.white} />
+                ) : (
+                  <Text style={styles.renameSaveText}>Save</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -477,6 +636,9 @@ const styles = StyleSheet.create({
     backgroundColor: Color.background,
   },
   topHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 8,
     backgroundColor: Color.background,
@@ -771,5 +933,107 @@ const styles = StyleSheet.create({
     color: Color.white,
     fontSize: 14,
     fontWeight: '700',
+  },
+  menuOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'flex-start',
+    alignItems: 'flex-end',
+    paddingTop: 58,
+    paddingRight: 16,
+  },
+  menuCard: {
+    width: 210,
+    backgroundColor: Color.white,
+    borderRadius: 14,
+    paddingVertical: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.16,
+    shadowRadius: 12,
+    elevation: 8,
+  },
+  menuTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Color.textMuted,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  menuItemText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Color.text,
+  },
+  menuDivider: {
+    height: 1,
+    backgroundColor: Color.borderLight,
+    marginHorizontal: 12,
+  },
+  renameOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+  renameCard: {
+    backgroundColor: Color.white,
+    borderRadius: 18,
+    padding: 20,
+  },
+  renameTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: Color.text,
+    marginBottom: 14,
+  },
+  renameInput: {
+    borderWidth: 1.5,
+    borderColor: Color.border,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: Color.text,
+    marginBottom: 18,
+  },
+  renameActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+  },
+  renameCancelBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: Color.border,
+  },
+  renameCancelText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Color.textSecondary,
+  },
+  renameSaveBtn: {
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: Color.primary,
+    minWidth: 74,
+    alignItems: 'center',
+  },
+  renameSaveText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Color.white,
   },
 });

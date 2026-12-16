@@ -1,14 +1,15 @@
+import { splitwiseApi } from '@/src/api/splitwiseService';
 import { Color } from '@/src/constants/color';
-import { useGroupExpenseActivity, useMyGroups } from '@/src/hooks/useSplitwise';
+import { useMyGroups } from '@/src/hooks/useSplitwise';
 import { GroupExpenseActivityItem } from '@/src/types/splitwise';
 import { Ionicons } from '@expo/vector-icons';
+import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -18,25 +19,65 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 const DAY_OPTIONS = [7, 30, 60] as const;
 
+type MergedActivityItem = GroupExpenseActivityItem & {
+  groupId: string;
+  groupName: string;
+};
+
 export default function ActivityScreen() {
   const router = useRouter();
   const { data: groups = [], isLoading: loadingGroups } = useMyGroups();
 
-  const [selectedGroupId, setSelectedGroupId] = useState<string>('');
   const [selectedDays, setSelectedDays] = useState<number>(7);
-
-  useEffect(() => {
-    if (!selectedGroupId && groups.length > 0) {
-      setSelectedGroupId(groups[0].id);
-    }
-  }, [groups, selectedGroupId]);
 
   const {
     data: activityData,
     isLoading: loadingActivity,
     isRefetching,
     refetch,
-  } = useGroupExpenseActivity(selectedGroupId, selectedDays);
+  } = useQuery({
+    queryKey: ['allGroupsExpenseActivity', groups.map((g) => g.id).join(','), selectedDays],
+    queryFn: async () => {
+      if (groups.length === 0) {
+        return { activities: [] as MergedActivityItem[], totalCount: 0, totalAmount: 0 };
+      }
+
+      const results = await Promise.allSettled(
+        groups.map(async (g) => {
+          const res = await splitwiseApi.getGroupExpenseActivity(g.id, selectedDays);
+          return { group: g, data: res.data };
+        })
+      );
+
+      const merged: MergedActivityItem[] = [];
+      let totalCount = 0;
+      let totalAmount = 0;
+
+      results.forEach((result) => {
+        if (result.status === 'fulfilled' && result.value.data) {
+          const { group, data } = result.value;
+          totalCount += Number(data.totalCount || 0);
+          totalAmount += Number(data.totalAmount || 0);
+          (data.activities || []).forEach((act) => {
+            merged.push({
+              ...act,
+              groupId: group.id,
+              groupName: group.name,
+            });
+          });
+        }
+      });
+
+      merged.sort((a, b) => {
+        const tA = a.addedAt ? new Date(a.addedAt).getTime() : 0;
+        const tB = b.addedAt ? new Date(b.addedAt).getTime() : 0;
+        return tB - tA;
+      });
+
+      return { activities: merged, totalCount, totalAmount };
+    },
+    enabled: !loadingGroups,
+  });
 
   const activities = activityData?.activities || [];
 
@@ -54,7 +95,7 @@ export default function ActivityScreen() {
     }
   };
 
-  const renderActivityItem = ({ item }: { item: GroupExpenseActivityItem }) => {
+  const renderActivityItem = ({ item }: { item: MergedActivityItem }) => {
     const paidByName = item.paidBy?.name || 'Someone';
     const addedByName = item.addedBy?.name || 'Someone';
     const currencySymbol = item.currency === 'USD' ? '$' : '₹';
@@ -66,7 +107,7 @@ export default function ActivityScreen() {
         onPress={() =>
           router.push({
             pathname: '/ExpenseDetail',
-            params: { expenseId: item.expenseId, groupId: selectedGroupId },
+            params: { id: item.expenseId, groupId: item.groupId },
           })
         }
       >
@@ -78,7 +119,7 @@ export default function ActivityScreen() {
             {item.title}
           </Text>
           <Text style={styles.activityMeta} numberOfLines={1}>
-            Paid by {paidByName} • Added by {addedByName}
+            {item.groupName ? `${item.groupName} • ` : ''}Paid by {paidByName} • Added by {addedByName}
           </Text>
           {!!item.addedAt && (
             <Text style={styles.activityDate}>{formatDate(item.addedAt)}</Text>
@@ -98,38 +139,9 @@ export default function ActivityScreen() {
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Activity</Text>
         <Text style={styles.headerSubtitle}>
-          Group expense history ({selectedDays} days)
+          Expense history ({selectedDays} days)
         </Text>
       </View>
-
-      {/* Group Selector */}
-      {groups.length > 0 && (
-        <View style={styles.groupBar}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <View style={styles.groupChipsRow}>
-              {groups.map((g) => {
-                const active = g.id === selectedGroupId;
-                return (
-                  <TouchableOpacity
-                    key={g.id}
-                    style={[styles.groupChip, active && styles.groupChipActive]}
-                    onPress={() => setSelectedGroupId(g.id)}
-                  >
-                    <Text
-                      style={[
-                        styles.groupChipText,
-                        active && styles.groupChipTextActive,
-                      ]}
-                    >
-                      {g.name}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </ScrollView>
-        </View>
-      )}
 
       {/* Date Wheel Selector (7, 30, 60 Days) */}
       <View style={styles.wheelContainer}>
@@ -159,7 +171,7 @@ export default function ActivityScreen() {
       </View>
 
       {/* Summary Banner */}
-      {selectedGroupId && activityData && (
+      {groups.length > 0 && activityData && (
         <View style={styles.summaryCard}>
           <View>
             <Text style={styles.summaryLabel}>Total Expenses</Text>
@@ -181,7 +193,7 @@ export default function ActivityScreen() {
         <View style={styles.centerBox}>
           <ActivityIndicator size="large" color={Color.primary} />
         </View>
-      ) : !selectedGroupId ? (
+      ) : groups.length === 0 ? (
         <View style={styles.centerBox}>
           <Ionicons name="people-outline" size={40} color={Color.textMuted} />
           <Text style={styles.emptyText}>
@@ -191,7 +203,7 @@ export default function ActivityScreen() {
       ) : (
         <FlatList
           data={activities}
-          keyExtractor={(item) => item.expenseId}
+          keyExtractor={(item) => `${item.groupId}_${item.expenseId}`}
           renderItem={renderActivityItem}
           contentContainerStyle={styles.listContent}
           refreshControl={

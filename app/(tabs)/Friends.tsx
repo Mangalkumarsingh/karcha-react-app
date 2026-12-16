@@ -35,18 +35,11 @@ export default function FriendsScreen() {
   const requestOtpMutation = useRequestGroupMemberOtp();
   const verifyAndAddMutation = useVerifyAndAddGroupMember();
 
-  const [selectedGroupId, setSelectedGroupId] = useState<string>('');
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [resendTimer, setResendTimer] = useState(0);
-
-  useEffect(() => {
-    if (!selectedGroupId && groups.length > 0) {
-      setSelectedGroupId(groups[0].id);
-    }
-  }, [groups, selectedGroupId]);
 
   useEffect(() => {
     if (resendTimer <= 0) return;
@@ -71,7 +64,7 @@ export default function FriendsScreen() {
       return;
     }
 
-    const targetGroupId = selectedGroupId || groups[0]?.id;
+    const targetGroupId = groups[0]?.id;
     if (!targetGroupId) {
       Alert.alert(
         'No Group Found',
@@ -114,7 +107,7 @@ export default function FriendsScreen() {
   const handleVerifyAndAdd = async () => {
     const trimmedEmail = email.trim().toLowerCase();
     const trimmedOtp = otp.trim();
-    const targetGroupId = selectedGroupId || groups[0]?.id;
+    const targetGroupId = groups[0]?.id;
 
     if (trimmedOtp.length < 4) {
       Alert.alert('Invalid OTP', 'Please enter the verification code sent to email.');
@@ -171,82 +164,12 @@ export default function FriendsScreen() {
             />
           }
         >
-          {/* Top Section: Existing Friends */}
-          <View style={styles.card}>
-            <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionTitle}>Existing Friends</Text>
-              {loadingFriends && <ActivityIndicator size="small" color={Color.primary} />}
-            </View>
-
-            {!loadingFriends && friends.length === 0 ? (
-              <View style={styles.emptyFriends}>
-                <Ionicons name="people-outline" size={32} color={Color.textMuted} />
-                <Text style={styles.emptyFriendsText}>
-                  No verified friends yet. Add a friend below using email verification!
-                </Text>
-              </View>
-            ) : (
-              friends.map((friend) => (
-                <View key={friend.id} style={styles.friendRow}>
-                  <View style={styles.friendAvatar}>
-                    <Text style={styles.friendAvatarText}>
-                      {(friend.name || friend.email || '?').charAt(0).toUpperCase()}
-                    </Text>
-                  </View>
-                  <View style={styles.friendInfo}>
-                    <Text style={styles.friendName} numberOfLines={1}>
-                      {friend.name || 'Friend'}
-                    </Text>
-                    {!!friend.email && (
-                      <Text style={styles.friendEmail} numberOfLines={1}>
-                        {friend.email}
-                      </Text>
-                    )}
-                  </View>
-                  <View style={styles.verifiedBadge}>
-                    <Ionicons name="checkmark-circle" size={16} color={Color.primary} />
-                    <Text style={styles.verifiedBadgeText}>Verified</Text>
-                  </View>
-                </View>
-              ))
-            )}
-          </View>
-
-          {/* Bottom Section: Add New Friend via Email Verification */}
+          {/* Top Section: Add New Friend via Email Verification */}
           <View style={styles.card}>
             <Text style={styles.sectionTitle}>Add New Friend</Text>
             <Text style={styles.sectionSubtitle}>
               Verify a new friend via email OTP to add them to your friends list.
             </Text>
-
-            {groups.length > 1 && (
-              <View style={{ marginBottom: 12 }}>
-                <Text style={styles.label}>Select Group for Verification</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  <View style={styles.groupChipsRow}>
-                    {groups.map((g) => {
-                      const active = g.id === selectedGroupId;
-                      return (
-                        <TouchableOpacity
-                          key={g.id}
-                          style={[styles.groupChip, active && styles.groupChipActive]}
-                          onPress={() => setSelectedGroupId(g.id)}
-                        >
-                          <Text
-                            style={[
-                              styles.groupChipText,
-                              active && styles.groupChipTextActive,
-                            ]}
-                          >
-                            {g.name}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </ScrollView>
-              </View>
-            )}
 
             <Text style={styles.label}>Email Address *</Text>
             <TextInput
@@ -335,6 +258,47 @@ export default function FriendsScreen() {
                   </Text>
                 </TouchableOpacity>
               </View>
+            )}
+          </View>
+
+          {/* Bottom Section: Existing Friends */}
+          <View style={styles.card}>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={styles.sectionTitle}>Existing Friends</Text>
+              {loadingFriends && <ActivityIndicator size="small" color={Color.primary} />}
+            </View>
+
+            {!loadingFriends && friends.length === 0 ? (
+              <View style={styles.emptyFriends}>
+                <Ionicons name="people-outline" size={32} color={Color.textMuted} />
+                <Text style={styles.emptyFriendsText}>
+                  No verified friends yet. Add a friend above using email verification!
+                </Text>
+              </View>
+            ) : (
+              friends.map((friend) => (
+                <View key={friend.id} style={styles.friendRow}>
+                  <View style={styles.friendAvatar}>
+                    <Text style={styles.friendAvatarText}>
+                      {(friend.name || friend.email || '?').charAt(0).toUpperCase()}
+                    </Text>
+                  </View>
+                  <View style={styles.friendInfo}>
+                    <Text style={styles.friendName} numberOfLines={1}>
+                      {friend.name || 'Friend'}
+                    </Text>
+                    {!!friend.email && (
+                      <Text style={styles.friendEmail} numberOfLines={1}>
+                        {friend.email}
+                      </Text>
+                    )}
+                  </View>
+                  <View style={styles.verifiedBadge}>
+                    <Ionicons name="checkmark-circle" size={16} color={Color.primary} />
+                    <Text style={styles.verifiedBadgeText}>Verified</Text>
+                  </View>
+                </View>
+              ))
             )}
           </View>
         </ScrollView>

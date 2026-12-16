@@ -22,7 +22,7 @@ const getBaseUrl = (): string => {
 
 const api = axios.create({
   baseURL: getBaseUrl(),
-  timeout: 15000,
+  timeout: 30000,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -105,9 +105,38 @@ export const clearAccessToken = async (): Promise<void> => {
   }
 };
 
-// Automatically attach Bearer token to every request
+// Extend AxiosRequestConfig to track request start time for duration logging
+declare module 'axios' {
+  export interface InternalAxiosRequestConfig {
+    metadata?: { startTime: number };
+  }
+}
+
+const SENSITIVE_KEYS = new Set(['password', 'token', 'accessToken', 'refreshToken', 'otp', 'pin']);
+
+const sanitizeData = (data: unknown): unknown => {
+  if (!data || typeof data !== 'object') return data;
+  if (Array.isArray(data)) return data.map(sanitizeData);
+  const sanitized: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
+    sanitized[key] = SENSITIVE_KEYS.has(key) ? '[REDACTED]' : sanitizeData(value);
+  }
+  return sanitized;
+};
+
+const getFullUrl = (baseURL?: string, url?: string): string => {
+  if (!url) return baseURL || '';
+  if (url.startsWith('http://') || url.startsWith('https://')) return url;
+  const base = (baseURL || '').replace(/\/+$/, '');
+  const path = url.replace(/^\/+/, '');
+  return base ? `${base}/${path}` : path;
+};
+
+// Automatically attach Bearer token to every request and log request details
 api.interceptors.request.use(
   async (config) => {
+    config.metadata = { startTime: Date.now() };
+
     // Check cached token first, then fall back to SecureStore / AsyncStorage via getAccessToken()
     const token = cachedToken || (await getAccessToken());
 
@@ -115,17 +144,61 @@ api.interceptors.request.use(
       config.headers = config.headers || {};
       config.headers.Authorization = `Bearer ${token}`;
     }
+
+    const method = (config.method || 'GET').toUpperCase();
+    const fullUrl = getFullUrl(config.baseURL, config.url);
+
+    console.log(`[API REQ] ${method} ${fullUrl}`, {
+      token: token || null,
+      ...(config.params ? { params: config.params } : {}),
+      ...(config.data !== undefined ? { body: sanitizeData(config.data) } : {}),
+      headers: {
+        ...config.headers,
+        ...(config.headers?.Authorization ? { Authorization: 'Bearer [REDACTED]' } : {}),
+      },
+    });
+
     return config;
   },
   (error) => {
+    console.error('[API REQ ERR]', error?.message || error);
     return Promise.reject(error);
   }
 );
 
-// Response interceptor for handling 401 unauthorized or server errors
+// Response interceptor for logging responses, handling 401 unauthorized, and server errors
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const duration = response.config.metadata?.startTime
+      ? Date.now() - response.config.metadata.startTime
+      : null;
+    const method = (response.config.method || 'GET').toUpperCase();
+    const fullUrl = getFullUrl(response.config.baseURL, response.config.url);
+
+    console.log(
+      `[API RES] ${response.status} ${method} ${fullUrl}${duration !== null ? ` (${duration}ms)` : ''}`,
+      { data: response.data }
+    );
+
+    return response;
+  },
   async (error) => {
+    const config = error.config;
+    const duration = config?.metadata?.startTime
+      ? Date.now() - config.metadata.startTime
+      : null;
+    const method = (config?.method || 'GET').toUpperCase();
+    const fullUrl = getFullUrl(config?.baseURL, config?.url);
+    const status = error.response?.status ?? 'NETWORK_ERR';
+
+    console.error(
+      `[API ERR] ${status} ${method} ${fullUrl}${duration !== null ? ` (${duration}ms)` : ''}`,
+      {
+        message: error.message,
+        ...(error.response?.data !== undefined ? { data: error.response.data } : {}),
+      }
+    );
+
     if (error.response?.status === 401) {
       console.warn('Unauthorized request - session expired or invalid token');
       // Could trigger logout or event listener here
