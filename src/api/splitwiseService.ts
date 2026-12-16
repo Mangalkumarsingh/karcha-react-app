@@ -2,14 +2,18 @@ import {
   AuthResponse,
   CreateExpensePayload,
   CreateGroupPayload,
+  GetFriendsResponse,
   GoogleLoginPayload,
   GroupBalancesResponse,
+  GroupExpenseActivityResponse,
   GroupItem,
   GroupMember,
+  GroupMemberActionResponse,
   PaginatedExpensesResponse,
   PaginatedSettlementsResponse,
   RequestEmailOtpPayload,
   RequestEmailOtpResponse,
+  RequestGroupMemberOtpResponse,
   SettlementItem,
   SettlementRecordPayload,
   SharedExpense,
@@ -18,6 +22,7 @@ import {
   User,
   UserInvitation,
   UserProfile,
+  VerifyAndAddMemberPayload,
   VerifyEmailOtpPayload,
 } from '../types/splitwise';
 import api from './client';
@@ -76,6 +81,35 @@ export const splitwiseApi = {
     api.delete<{ success: boolean; message: string }>(`/groups/${groupId}`),
 
   // 4. Group Members & Invitations Module
+  getFriends: () => api.get<GetFriendsResponse>('/groups/friends'),
+
+  requestGroupMemberOtp: (groupId: string, email: string) =>
+    api.post<RequestGroupMemberOtpResponse>(
+      `/groups/${groupId}/members/request-otp`,
+      { email }
+    ),
+
+  verifyAndAddGroupMember: (
+    groupId: string,
+    data: VerifyAndAddMemberPayload
+  ) =>
+    api.post<GroupMemberActionResponse>(
+      `/groups/${groupId}/members/verify-and-add`,
+      data
+    ),
+
+  addFriendToGroup: (groupId: string, friendUserId: string) =>
+    api.post<GroupMemberActionResponse>(
+      `/groups/${groupId}/members/add-friend`,
+      { friendUserId }
+    ),
+
+  getGroupExpenseActivity: (groupId: string, days: number = 7) =>
+    api.get<GroupExpenseActivityResponse>(
+      `/groups/${groupId}/expenses/activity`,
+      { params: { days } }
+    ),
+
   inviteMember: (groupId: string, email: string) =>
     api.post<UserInvitation>(`/groups/${groupId}/invitations`, { email }),
 

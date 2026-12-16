@@ -108,23 +108,8 @@ export const clearAccessToken = async (): Promise<void> => {
 // Automatically attach Bearer token to every request
 api.interceptors.request.use(
   async (config) => {
-    // Check cached token first for high performance
-    let token = cachedToken;
-    if (!token) {
-      try {
-        if (typeof window !== 'undefined' && window.localStorage) {
-          token = window.localStorage.getItem('accessToken');
-        }
-        if (!token) {
-          token = await AsyncStorage.getItem('accessToken');
-        }
-        if (token) {
-          cachedToken = token;
-        }
-      } catch {
-        // Continue without token if storage access fails
-      }
-    }
+    // Check cached token first, then fall back to SecureStore / AsyncStorage via getAccessToken()
+    const token = cachedToken || (await getAccessToken());
 
     if (token) {
       config.headers = config.headers || {};

@@ -1,17 +1,14 @@
 import { Color } from '@/src/constants/color';
-import {
-  useAcceptInvitation,
-  useMyInvitations,
-  useRejectInvitation,
-} from '@/src/hooks/useSplitwise';
-import { UserInvitation } from '@/src/types/splitwise';
+import { useGroupExpenseActivity, useMyGroups } from '@/src/hooks/useSplitwise';
+import { GroupExpenseActivityItem } from '@/src/types/splitwise';
 import { Ionicons } from '@expo/vector-icons';
-import React from 'react';
+import { useRouter } from 'expo-router';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -19,110 +16,197 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-export default function ActivityTabScreen() {
-  const { data: invitations = [], isLoading, refetch, isRefetching } = useMyInvitations();
-  const acceptMutation = useAcceptInvitation();
-  const rejectMutation = useRejectInvitation();
+const DAY_OPTIONS = [7, 30, 60] as const;
 
-  const handleAccept = async (invitation: UserInvitation) => {
+export default function ActivityScreen() {
+  const router = useRouter();
+  const { data: groups = [], isLoading: loadingGroups } = useMyGroups();
+
+  const [selectedGroupId, setSelectedGroupId] = useState<string>('');
+  const [selectedDays, setSelectedDays] = useState<number>(7);
+
+  useEffect(() => {
+    if (!selectedGroupId && groups.length > 0) {
+      setSelectedGroupId(groups[0].id);
+    }
+  }, [groups, selectedGroupId]);
+
+  const {
+    data: activityData,
+    isLoading: loadingActivity,
+    isRefetching,
+    refetch,
+  } = useGroupExpenseActivity(selectedGroupId, selectedDays);
+
+  const activities = activityData?.activities || [];
+
+  const formatDate = (iso: string | null) => {
+    if (!iso) return '';
     try {
-      await acceptMutation.mutateAsync(invitation.id);
-      Alert.alert('Accepted', `You have joined "${invitation.groupName}"!`);
-    } catch (err: any) {
-      Alert.alert('Notice', err.response?.data?.message || 'Joined group successfully.');
+      const d = new Date(iso);
+      return d.toLocaleDateString('en-IN', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      });
+    } catch {
+      return '';
     }
   };
 
-  const handleReject = async (invitation: UserInvitation) => {
-    try {
-      await rejectMutation.mutateAsync(invitation.id);
-      Alert.alert('Declined', `Invitation declined.`);
-    } catch (err: any) {
-      Alert.alert('Notice', err.response?.data?.message || 'Declined.');
-    }
-  };
+  const renderActivityItem = ({ item }: { item: GroupExpenseActivityItem }) => {
+    const paidByName = item.paidBy?.name || 'Someone';
+    const addedByName = item.addedBy?.name || 'Someone';
+    const currencySymbol = item.currency === 'USD' ? '$' : '₹';
 
-  const renderInvitation = ({ item }: { item: UserInvitation }) => (
-    <View style={styles.inviteCard}>
-      <View style={styles.cardTop}>
-        <View style={styles.inviteIconCircle}>
-          <Ionicons name="mail-unread" size={22} color={Color.primary} />
+    return (
+      <TouchableOpacity
+        style={styles.activityCard}
+        activeOpacity={0.75}
+        onPress={() =>
+          router.push({
+            pathname: '/ExpenseDetail',
+            params: { expenseId: item.expenseId, groupId: selectedGroupId },
+          })
+        }
+      >
+        <View style={styles.iconCircle}>
+          <Ionicons name="receipt-outline" size={20} color={Color.primary} />
         </View>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.inviteTitle}>
-            Invitation to <Text style={{ fontWeight: '800' }}>{item.groupName}</Text>
+        <View style={styles.activityInfo}>
+          <Text style={styles.activityTitle} numberOfLines={1}>
+            {item.title}
           </Text>
-          <Text style={styles.inviteSubtitle}>
-            Invited by {item.invitedBy?.name || 'a friend'} ({item.invitedBy?.phoneNumber || ''})
+          <Text style={styles.activityMeta} numberOfLines={1}>
+            Paid by {paidByName} • Added by {addedByName}
           </Text>
-          <Text style={styles.inviteDate}>
-            Received {new Date(item.createdAt).toLocaleDateString()}
-          </Text>
-        </View>
-      </View>
-
-      <View style={styles.actionRow}>
-        <TouchableOpacity
-          style={styles.declineBtn}
-          onPress={() => handleReject(item)}
-          disabled={rejectMutation.isPending}
-        >
-          <Text style={styles.declineBtnText}>Decline</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.acceptBtn}
-          onPress={() => handleAccept(item)}
-          disabled={acceptMutation.isPending}
-        >
-          {acceptMutation.isPending ? (
-            <ActivityIndicator color={Color.white} size="small" />
-          ) : (
-            <Text style={styles.acceptBtnText}>Join Group</Text>
+          {!!item.addedAt && (
+            <Text style={styles.activityDate}>{formatDate(item.addedAt)}</Text>
           )}
-        </TouchableOpacity>
-      </View>
-    </View>
-  );
+        </View>
+        <Text style={styles.activityAmount}>
+          {currencySymbol}
+          {Number(item.amount || 0).toFixed(2)}
+        </Text>
+      </TouchableOpacity>
+    );
+  };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={styles.container} edges={['top']}>
+      {/* Header */}
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>Activity & Invitations</Text>
+        <Text style={styles.headerTitle}>Activity</Text>
+        <Text style={styles.headerSubtitle}>
+          Group expense history ({selectedDays} days)
+        </Text>
       </View>
 
-      {isLoading ? (
-        <View style={styles.centerContainer}>
-          <ActivityIndicator color={Color.primary} size="large" />
+      {/* Group Selector */}
+      {groups.length > 0 && (
+        <View style={styles.groupBar}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <View style={styles.groupChipsRow}>
+              {groups.map((g) => {
+                const active = g.id === selectedGroupId;
+                return (
+                  <TouchableOpacity
+                    key={g.id}
+                    style={[styles.groupChip, active && styles.groupChipActive]}
+                    onPress={() => setSelectedGroupId(g.id)}
+                  >
+                    <Text
+                      style={[
+                        styles.groupChipText,
+                        active && styles.groupChipTextActive,
+                      ]}
+                    >
+                      {g.name}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </ScrollView>
+        </View>
+      )}
+
+      {/* Date Wheel Selector (7, 30, 60 Days) */}
+      <View style={styles.wheelContainer}>
+        <Text style={styles.wheelLabel}>Timeframe</Text>
+        <View style={styles.wheelTrack}>
+          {DAY_OPTIONS.map((days) => {
+            const isSelected = selectedDays === days;
+            return (
+              <TouchableOpacity
+                key={days}
+                style={[styles.wheelItem, isSelected && styles.wheelItemActive]}
+                onPress={() => setSelectedDays(days)}
+                activeOpacity={0.8}
+              >
+                <Text
+                  style={[
+                    styles.wheelItemText,
+                    isSelected && styles.wheelItemTextActive,
+                  ]}
+                >
+                  {days} Days
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </View>
+
+      {/* Summary Banner */}
+      {selectedGroupId && activityData && (
+        <View style={styles.summaryCard}>
+          <View>
+            <Text style={styles.summaryLabel}>Total Expenses</Text>
+            <Text style={styles.summaryCount}>
+              {activityData.totalCount} {activityData.totalCount === 1 ? 'item' : 'items'}
+            </Text>
+          </View>
+          <View style={{ alignItems: 'flex-end' }}>
+            <Text style={styles.summaryLabel}>Total Amount</Text>
+            <Text style={styles.summaryAmount}>
+              ₹{Number(activityData.totalAmount || 0).toFixed(2)}
+            </Text>
+          </View>
+        </View>
+      )}
+
+      {/* Activity List */}
+      {loadingGroups || loadingActivity ? (
+        <View style={styles.centerBox}>
+          <ActivityIndicator size="large" color={Color.primary} />
+        </View>
+      ) : !selectedGroupId ? (
+        <View style={styles.centerBox}>
+          <Ionicons name="people-outline" size={40} color={Color.textMuted} />
+          <Text style={styles.emptyText}>
+            Create or join a group to view expense activity.
+          </Text>
         </View>
       ) : (
         <FlatList
-          data={invitations}
-          keyExtractor={(item) => item.id}
-          renderItem={renderInvitation}
+          data={activities}
+          keyExtractor={(item) => item.expenseId}
+          renderItem={renderActivityItem}
+          contentContainerStyle={styles.listContent}
           refreshControl={
             <RefreshControl
               refreshing={isRefetching}
               onRefresh={refetch}
+              colors={[Color.primary]}
               tintColor={Color.primary}
             />
           }
-          contentContainerStyle={styles.listContent}
-          ListHeaderComponent={
-            invitations.length > 0 ? (
-              <Text style={styles.sectionHeader}>
-                Pending Invitations ({invitations.length})
-              </Text>
-            ) : null
-          }
           ListEmptyComponent={
-            <View style={styles.emptyContainer}>
-              <View style={styles.emptyIconCircle}>
-                <Ionicons name="notifications-off-outline" size={48} color={Color.textMuted} />
-              </View>
-              <Text style={styles.emptyTitle}>No pending invitations</Text>
-              <Text style={styles.emptySubtitle}>
-                When friends invite you to their groups, they will appear right here.
+            <View style={styles.centerBox}>
+              <Ionicons name="receipt-outline" size={40} color={Color.textMuted} />
+              <Text style={styles.emptyText}>
+                No expenses found in the last {selectedDays} days.
               </Text>
             </View>
           }
@@ -139,124 +223,177 @@ const styles = StyleSheet.create({
   },
   header: {
     paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 16,
+    paddingVertical: 14,
+    backgroundColor: Color.white,
+    borderBottomWidth: 1,
+    borderBottomColor: Color.border,
   },
   headerTitle: {
-    fontSize: 26,
-    fontWeight: '800',
-    color: Color.text,
-  },
-  sectionHeader: {
-    fontSize: 13,
+    fontSize: 22,
     fontWeight: '700',
-    color: Color.textSecondary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginBottom: 12,
+    color: Color.textMain,
   },
-  listContent: {
-    paddingHorizontal: 20,
-    paddingBottom: 40,
-  },
-  inviteCard: {
-    backgroundColor: Color.white,
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: Color.borderLight,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 2,
-  },
-  cardTop: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 14,
-  },
-  inviteIconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: Color.primaryLight,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  inviteTitle: {
-    fontSize: 15,
-    color: Color.text,
-  },
-  inviteSubtitle: {
+  headerSubtitle: {
     fontSize: 13,
-    color: Color.textSecondary,
+    color: Color.textMuted,
     marginTop: 2,
   },
-  inviteDate: {
-    fontSize: 11,
-    color: Color.textMuted,
-    marginTop: 4,
-  },
-  actionRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  declineBtn: {
-    flex: 1,
+  groupBar: {
+    backgroundColor: Color.white,
     paddingVertical: 10,
-    borderRadius: 10,
+    paddingHorizontal: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: Color.border,
+  },
+  groupChipsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  groupChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: Color.border,
-    alignItems: 'center',
+    backgroundColor: Color.background,
   },
-  declineBtnText: {
-    fontSize: 14,
+  groupChipActive: {
+    backgroundColor: '#E6F7F3',
+    borderColor: Color.primary,
+  },
+  groupChipText: {
+    fontSize: 13,
+    color: Color.textMuted,
+    fontWeight: '500',
+  },
+  groupChipTextActive: {
+    color: Color.primary,
     fontWeight: '700',
-    color: Color.textSecondary,
   },
-  acceptBtn: {
-    flex: 2,
-    paddingVertical: 10,
-    borderRadius: 10,
+  wheelContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: Color.white,
+    borderBottomWidth: 1,
+    borderBottomColor: Color.border,
+  },
+  wheelLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Color.textMain,
+  },
+  wheelTrack: {
+    flexDirection: 'row',
+    backgroundColor: Color.background,
+    borderRadius: 12,
+    padding: 4,
+    borderWidth: 1,
+    borderColor: Color.border,
+    gap: 4,
+  },
+  wheelItem: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 9,
+  },
+  wheelItemActive: {
     backgroundColor: Color.primary,
-    alignItems: 'center',
   },
-  acceptBtnText: {
-    fontSize: 14,
-    fontWeight: '700',
+  wheelItemText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Color.textMuted,
+  },
+  wheelItemTextActive: {
     color: Color.white,
   },
-  centerContainer: {
-    flex: 1,
-    justifyContent: 'center',
+  summaryCard: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
+    backgroundColor: Color.white,
+    marginHorizontal: 16,
+    marginTop: 12,
+    padding: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Color.border,
   },
-  emptyContainer: {
-    alignItems: 'center',
-    paddingVertical: 60,
-    paddingHorizontal: 30,
+  summaryLabel: {
+    fontSize: 12,
+    color: Color.textMuted,
   },
-  emptyIconCircle: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: Color.borderLight,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 16,
+  summaryCount: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: Color.textMain,
+    marginTop: 2,
   },
-  emptyTitle: {
+  summaryAmount: {
     fontSize: 18,
     fontWeight: '700',
-    color: Color.text,
+    color: Color.primary,
+    marginTop: 2,
   },
-  emptySubtitle: {
-    fontSize: 13,
-    color: Color.textSecondary,
+  listContent: {
+    padding: 16,
+    gap: 10,
+  },
+  activityCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Color.white,
+    padding: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Color.border,
+  },
+  iconCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#E6F7F3',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  activityInfo: {
+    flex: 1,
+    marginRight: 10,
+  },
+  activityTitle: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Color.textMain,
+  },
+  activityMeta: {
+    fontSize: 12,
+    color: Color.textMuted,
+    marginTop: 2,
+  },
+  activityDate: {
+    fontSize: 11,
+    color: Color.textMuted,
+    marginTop: 2,
+  },
+  activityAmount: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: Color.textMain,
+  },
+  centerBox: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 32,
+    gap: 10,
+  },
+  emptyText: {
+    fontSize: 14,
+    color: Color.textMuted,
     textAlign: 'center',
-    marginTop: 6,
-    lineHeight: 18,
   },
 });

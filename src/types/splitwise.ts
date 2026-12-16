@@ -111,6 +111,75 @@ export interface UpdateGroupPayload {
   description?: string;
 }
 
+export interface FriendItem {
+  id: string;
+  name: string;
+  email: string | null;
+  phoneNumber: string | null;
+  profileImageUrl: string | null;
+  addedAt?: string;
+}
+
+export interface GetFriendsResponse {
+  friends: FriendItem[];
+}
+
+export interface RequestGroupMemberOtpResponse {
+  requiresOtp: boolean;
+  alreadyFriend: boolean;
+  message: string;
+  expiresInSeconds?: number;
+  resendAfterSeconds?: number;
+  friend?: FriendItem;
+}
+
+export interface VerifyAndAddMemberPayload {
+  email: string;
+  otp: string;
+  name?: string;
+}
+
+export interface GroupMemberActionResponse {
+  member: {
+    userId: string;
+    name: string;
+    email: string | null;
+    phoneNumber: string | null;
+    profileImageUrl: string | null;
+    role: 'ADMIN' | 'MEMBER';
+    joinedAt: string;
+  };
+  addedToFriendList?: boolean;
+}
+
+export interface ExpenseActivityUser {
+  id: string;
+  name: string | null;
+  email: string | null;
+  phoneNumber: string | null;
+  profileImageUrl: string | null;
+}
+
+export interface GroupExpenseActivityItem {
+  expenseId: string;
+  title: string;
+  amount: number;
+  currency: string | null;
+  addedBy: ExpenseActivityUser;
+  paidBy: ExpenseActivityUser | null;
+  addedAt: string | null;
+}
+
+export interface GroupExpenseActivityResponse {
+  groupId: string;
+  days: number;
+  fromDate: string;
+  toDate: string;
+  totalCount: number;
+  totalAmount: number;
+  activities: GroupExpenseActivityItem[];
+}
+
 export interface ExpenseSplit {
   userId: string;
   userName: string;

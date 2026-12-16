@@ -222,6 +222,32 @@ export default function GroupDetailScreen() {
           <Text style={styles.memberCountText}>
             {memberCount} {memberCount === 1 ? 'member' : 'members'}
           </Text>
+          <TouchableOpacity
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              alignSelf: 'flex-start',
+              marginTop: 10,
+              paddingHorizontal: 12,
+              paddingVertical: 7,
+              borderRadius: 8,
+              backgroundColor: '#E6F7F3',
+              borderWidth: 1,
+              borderColor: Color.primary,
+              gap: 6,
+            }}
+            onPress={() =>
+              router.push({
+                pathname: '/AddGroupMembers',
+                params: { groupId: id, groupName: group?.name || '' },
+              })
+            }
+          >
+            <Ionicons name="person-add-outline" size={16} color={Color.primary} />
+            <Text style={{ color: Color.primary, fontWeight: '600', fontSize: 13 }}>
+              Add Member
+            </Text>
+          </TouchableOpacity>
         </View>
 
         {/* Section 2: Overall Group Balance */}

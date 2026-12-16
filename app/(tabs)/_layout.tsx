@@ -44,16 +44,22 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="Category"
+        name="Friends"
         options={{
-          title: 'Balances',
+          title: 'Friends',
           tabBarIcon: ({ color, size, focused }) => (
             <Ionicons
-              name={focused ? 'wallet' : 'wallet-outline'}
+              name={focused ? 'person-add' : 'person-add-outline'}
               size={size}
               color={color}
             />
           ),
+        }}
+      />
+      <Tabs.Screen
+        name="Category"
+        options={{
+          href: null,
         }}
       />
       <Tabs.Screen

@@ -3,7 +3,7 @@ import { useAuth } from '@/src/context/AuthContext';
 import { useMyProfile, useUpdateProfile } from '@/src/hooks/useSplitwise';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import React, { useState } from 'react';
+import { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -206,14 +206,14 @@ export default function ProfileScreen() {
             </View>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.rowItemClickable} onPress={handleDeleteAccount}>
+          {/* <TouchableOpacity style={styles.rowItemClickable} onPress={handleDeleteAccount}>
             <View style={styles.rowLeft}>
               <Ionicons name="trash-bin-outline" size={20} color={Color.negative} />
               <Text style={[styles.rowText, { color: Color.negative }]}>
                 Delete Account (Permanent)
               </Text>
             </View>
-          </TouchableOpacity>
+          </TouchableOpacity> */}
         </View>
 
         {/* App Version */}

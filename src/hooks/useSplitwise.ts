@@ -202,6 +202,88 @@ export const useCreateGroup = () => {
   });
 };
 
+export const useFriends = () => {
+  return useQuery({
+    queryKey: ['friends'],
+    queryFn: async () => {
+      const res = await splitwiseApi.getFriends();
+      return res.data?.friends || [];
+    },
+    staleTime: 1000 * 60 * 2,
+  });
+};
+
+export const useRequestGroupMemberOtp = () => {
+  return useMutation({
+    mutationFn: async ({ groupId, email }: { groupId: string; email: string }) => {
+      const res = await splitwiseApi.requestGroupMemberOtp(groupId, email);
+      return res.data;
+    },
+  });
+};
+
+export const useVerifyAndAddGroupMember = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      groupId,
+      email,
+      otp,
+      name,
+    }: {
+      groupId: string;
+      email: string;
+      otp: string;
+      name?: string;
+    }) => {
+      const res = await splitwiseApi.verifyAndAddGroupMember(groupId, {
+        email,
+        otp,
+        name,
+      });
+      return res.data;
+    },
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['friends'] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.groups });
+      queryClient.invalidateQueries({ queryKey: queryKeys.group(variables.groupId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.groupMembers(variables.groupId) });
+    },
+  });
+};
+
+export const useAddFriendToGroup = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      groupId,
+      friendUserId,
+    }: {
+      groupId: string;
+      friendUserId: string;
+    }) => {
+      const res = await splitwiseApi.addFriendToGroup(groupId, friendUserId);
+      return res.data;
+    },
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.groups });
+      queryClient.invalidateQueries({ queryKey: queryKeys.group(variables.groupId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.groupMembers(variables.groupId) });
+    },
+  });
+};
+
+export const useGroupExpenseActivity = (groupId: string, days: number = 7) => {
+  return useQuery({
+    queryKey: ['groupExpenseActivity', groupId, days],
+    queryFn: async () => {
+      const res = await splitwiseApi.getGroupExpenseActivity(groupId, days);
+      return res.data;
+    },
+    enabled: !!groupId,
+  });
+};
+
 export const useUpdateGroup = (groupId: string) => {
   const queryClient = useQueryClient();
   return useMutation({

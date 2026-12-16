@@ -43,23 +43,6 @@ export default function GroupsScreen() {
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupDesc, setNewGroupDesc] = useState('');
   const [newGroupCurrency, setNewGroupCurrency] = useState('INR');
-  const [memberInputs, setMemberInputs] = useState<{ name: string; phone: string }[]>([
-    { name: '', phone: '' },
-  ]);
-
-  const addMemberField = () => {
-    setMemberInputs([...memberInputs, { name: '', phone: '' }]);
-  };
-
-  const removeMemberField = (index: number) => {
-    setMemberInputs(memberInputs.filter((_, i) => i !== index));
-  };
-
-  const updateMemberField = (index: number, field: 'name' | 'phone', val: string) => {
-    const copy = [...memberInputs];
-    copy[index][field] = val;
-    setMemberInputs(copy);
-  };
 
   // Helper to extract net balance from either backend PRD specification (`myNetBalance`) or legacy (`currentUserNetBalance`)
   const getGroupNetBalance = (g: GroupItem): number => {
@@ -141,24 +124,25 @@ export default function GroupsScreen() {
       return;
     }
 
-    const validInitialMembers = memberInputs
-      .filter((m) => m.name.trim().length > 0)
-      .map((m) => ({ name: m.name.trim(), phoneNumber: m.phone.trim() || undefined }));
-
     try {
-      await createGroupMutation.mutateAsync({
+      const createdGroup = await createGroupMutation.mutateAsync({
         name: newGroupName.trim(),
         description: newGroupDesc.trim() || undefined,
         currency: newGroupCurrency,
-        initialMembers: validInitialMembers.length > 0 ? validInitialMembers : undefined,
       });
       setNewGroupName('');
       setNewGroupDesc('');
-      setMemberInputs([{ name: '', phone: '' }]);
       setModalVisible(false);
 
       if (Platform.OS === 'android') {
-        ToastAndroid.show('Group created successfully!', ToastAndroid.SHORT);
+        ToastAndroid.show('Group created! Now add members.', ToastAndroid.SHORT);
+      }
+
+      if (createdGroup?.id) {
+        router.push({
+          pathname: '/AddGroupMembers',
+          params: { groupId: createdGroup.id, groupName: createdGroup.name },
+        });
       }
     } catch (err: any) {
       Alert.alert(
@@ -189,7 +173,7 @@ export default function GroupsScreen() {
           </Text>
            
           <Text style={styles.groupMeta}>
-            {item.memberCount || 1} members • Total: ₹{item.totalExpenses || 0}
+            {(item.memberCount ?? item.members?.length ?? 1)} members • Total: ₹{item.totalExpenses || 0}
           </Text>
         </View>
 
@@ -470,54 +454,7 @@ export default function GroupsScreen() {
               ))}
             </View>
 
-            {/* Initial Members Section */}
-            <View style={styles.membersSectionHeader}>
-              <View>
-                <Text style={styles.fieldLabel}>Add Group Members</Text>
-                <Text style={styles.fieldSubLabel}>
-                  Add people to split expenses with right away
-                </Text>
-              </View>
-              <TouchableOpacity
-                style={styles.addMemberRowBtn}
-                onPress={addMemberField}
-                activeOpacity={0.7}
-              >
-                <Ionicons name="person-add-outline" size={16} color={Color.primary} />
-                <Text style={styles.addMemberRowBtnText}>+ Member</Text>
-              </TouchableOpacity>
-            </View>
 
-            {memberInputs.map((mem, index) => (
-              <View key={index} style={styles.memberInputRow}>
-                <View style={styles.memberInputCircle}>
-                  <Ionicons name="person" size={16} color={Color.primary} />
-                </View>
-                <TextInput
-                  style={[styles.modalInput, styles.memberNameInput]}
-                  placeholder={`Member ${index + 1} Name`}
-                  placeholderTextColor={Color.textMuted}
-                  value={mem.name}
-                  onChangeText={(val) => updateMemberField(index, 'name', val)}
-                />
-                <TextInput
-                  style={[styles.modalInput, styles.memberPhoneInput]}
-                  placeholder="Phone (Optional)"
-                  placeholderTextColor={Color.textMuted}
-                  keyboardType="phone-pad"
-                  value={mem.phone}
-                  onChangeText={(val) => updateMemberField(index, 'phone', val)}
-                />
-                {memberInputs.length > 1 && (
-                  <TouchableOpacity
-                    onPress={() => removeMemberField(index)}
-                    style={styles.removeMemberBtn}
-                  >
-                    <Ionicons name="trash-outline" size={20} color={Color.negative} />
-                  </TouchableOpacity>
-                )}
-              </View>
-            ))}
 
             <TouchableOpacity
               style={[
