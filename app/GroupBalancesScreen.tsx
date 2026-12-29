@@ -1,4 +1,6 @@
+import { GroupBalancesSkeleton } from '@/components/ShimmerSkeleton';
 import { Color } from '@/src/constants/color';
+import { getShortDisplayName } from '@/src/utils/displayName';
 import { useAuth } from '@/src/context/AuthContext';
 import { useGroupBalances, useGroupDetails } from '@/src/hooks/useSplitwise';
 import { MemberBalance, SuggestedTransfer } from '@/src/types/splitwise';
@@ -6,7 +8,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useMemo } from 'react';
 import {
-  ActivityIndicator,
   FlatList,
   RefreshControl,
   StyleSheet,
@@ -169,15 +170,16 @@ export default function GroupBalancesScreen() {
     const isMe = mb.userId === currentUserId || (currentUserId === 'usr_me' && mb.userId?.includes('me'));
     const isOwed = mb.netBalance > 0.01;
     const isOwing = mb.netBalance < -0.01;
+    const displayName = getShortDisplayName(mb.name, (mb as any).email);
 
     return (
       <View key={mb.userId} style={styles.memberNetRow}>
         <View style={styles.smallAvatar}>
-          <Text style={styles.smallAvatarText}>{getInitials(mb.name)}</Text>
+          <Text style={styles.smallAvatarText}>{getInitials(displayName)}</Text>
         </View>
         <View style={{ flex: 1 }}>
           <Text style={styles.mbName}>
-            {mb.name} {isMe ? '(You)' : ''}
+            {displayName} {isMe ? '(You)' : ''}
           </Text>
           <Text style={styles.mbSub}>
             Paid: ₹{mb.totalPaid.toFixed(2)} • Share: ₹{mb.totalShare.toFixed(2)}
@@ -226,15 +228,12 @@ export default function GroupBalancesScreen() {
       </View>
 
       {isLoading ? (
-        <View style={styles.centerLoading}>
-          <ActivityIndicator size="large" color={Color.primary} />
-          <Text style={styles.loadingText}>Loading balances...</Text>
-        </View>
+        <GroupBalancesSkeleton count={4} />
       ) : (
         <FlatList
-          data={suggestedTransfers}
-          keyExtractor={(item, index) => `${item.fromUserId}-${item.toUserId}-${index}`}
-          renderItem={renderTransferItem}
+          data={memberBalances}
+          keyExtractor={(item) => item.userId}
+          renderItem={({ item }) => renderMemberNetPosition(item)}
           contentContainerStyle={styles.listContent}
           refreshControl={
             <RefreshControl
@@ -244,62 +243,9 @@ export default function GroupBalancesScreen() {
             />
           }
           ListHeaderComponent={
-            <View>
-              {/* Logged-in User Balance Summary Card */}
-              <View style={styles.summaryCard}>
-                <Text style={styles.summaryCardTitle}>Your Group Standing</Text>
-                <View style={styles.summaryRow}>
-                  <View style={styles.summaryCol}>
-                    <Text style={styles.colLabel}>You'll Receive</Text>
-                    <Text style={[styles.colValue, { color: Color.positive }]}>
-                      ₹{userOwedTotal.toFixed(2)}
-                    </Text>
-                  </View>
-                  <View style={styles.summaryDivider} />
-                  <View style={styles.summaryCol}>
-                    <Text style={styles.colLabel}>You'll Pay</Text>
-                    <Text style={[styles.colValue, { color: Color.negative }]}>
-                      ₹{userOwingTotal.toFixed(2)}
-                    </Text>
-                  </View>
-                  <View style={styles.summaryDivider} />
-                  <View style={styles.summaryCol}>
-                    <Text style={styles.colLabel}>Net Balance</Text>
-                    <Text
-                      style={[
-                        styles.colValue,
-                        userNetBalance > 0.01
-                          ? { color: Color.positive }
-                          : userNetBalance < -0.01
-                          ? { color: Color.negative }
-                          : { color: Color.settled },
-                      ]}
-                    >
-                      {userNetBalance > 0.01
-                        ? `+₹${userNetBalance.toFixed(2)}`
-                        : userNetBalance < -0.01
-                        ? `-₹${Math.abs(userNetBalance).toFixed(2)}`
-                        : '₹0.00'}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-
-              {/* Suggested Transfers / Who Owes Whom Header */}
-              <View style={styles.sectionHeaderRow}>
-                <Text style={styles.sectionTitle}>Suggested Settlements</Text>
-                <Text style={styles.sectionSub}>Who owes whom</Text>
-              </View>
-
-              {suggestedTransfers.length === 0 && (
-                <View style={styles.settledCard}>
-                  <Ionicons name="checkmark-circle" size={40} color={Color.positive} />
-                  <Text style={styles.settledTitle}>All settled up!</Text>
-                  <Text style={styles.settledDesc}>
-                    There are no outstanding debts or transfers remaining in this group.
-                  </Text>
-                </View>
-              )}
+            <View style={styles.sectionHeaderRow}>
+              <Text style={styles.sectionTitle}>All Members</Text>
+              <Text style={styles.sectionSub}>Net balance</Text>
             </View>
           }
           ListFooterComponent={

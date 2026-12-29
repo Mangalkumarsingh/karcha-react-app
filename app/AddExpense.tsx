@@ -1,5 +1,7 @@
+import { AddExpenseSkeleton } from '@/components/ShimmerSkeleton';
 import { Color } from '@/src/constants/color';
 import { useAuth } from '@/src/context/AuthContext';
+import { getShortDisplayName } from '@/src/utils/displayName';
 import {
   useAddExpense,
   useGroupMembers,
@@ -13,6 +15,7 @@ import {
   Alert,
   Keyboard,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -58,9 +61,12 @@ export default function AddExpenseScreen() {
       hideSub.remove();
     };
   }, []);
-  const [splitMode, setSplitMode] = useState<'EQUAL' | 'EXACT' | 'PERCENTAGE'>('EQUAL');
+  const [splitMode, setSplitMode] = useState<'EQUAL' | 'EXACT' | 'PERCENTAGE' | 'SHARES'>('EQUAL');
   const [customShares, setCustomShares] = useState<{ [userId: string]: string }>({});
   const [customPercentages, setCustomPercentages] = useState<{ [userId: string]: string }>({});
+  const [customShareCounts, setCustomShareCounts] = useState<{ [userId: string]: string }>({});
+  const [payerModalVisible, setPayerModalVisible] = useState(false);
+  const [splitModalVisible, setSplitModalVisible] = useState(false);
 
   // Update selectedGroupId if groups load and initialGroupId wasn't set
   useEffect(() => {
@@ -115,6 +121,10 @@ export default function AddExpenseScreen() {
       Alert.alert('Missing Field', 'Please enter a valid amount.');
       return;
     }
+    if (parsedAmount > 99999) {
+      Alert.alert('Amount Limit', 'Amount cannot exceed 5 digits (₹99,999).');
+      return;
+    }
     if (!selectedGroupId) {
       Alert.alert('Missing Field', 'Please select a group.');
       return;
@@ -138,15 +148,20 @@ export default function AddExpenseScreen() {
       });
     } else if (splitMode === 'EXACT') {
       let sum = 0;
-      for (const id of selectedParticipants) {
-        const val = parseFloat(customShares[id] || '0');
-        sum += val;
-        const mem = members.find((m) => m.userId === id);
-        splits.push({
-          userId: id,
-          userName: mem ? mem.name : (id === user?.id ? 'You' : 'Member'),
-          shareAmount: val,
-        });
+      for (const m of members) {
+        const raw = parseFloat(customShares[m.userId] || '0');
+        const val = Number.isFinite(raw) ? raw : 0;
+        if (val > 0) {
+          sum += val;
+          splits.push({
+            userId: m.userId,
+            userName: getShortDisplayName(
+              (m as any).user?.name ?? m.name,
+              (m as any).user?.email ?? (m as any).email
+            ),
+            shareAmount: parseFloat(val.toFixed(2)),
+          });
+        }
       }
       if (Math.abs(sum - parsedAmount) > 0.5) {
         Alert.alert(
@@ -157,17 +172,21 @@ export default function AddExpenseScreen() {
       }
     } else if (splitMode === 'PERCENTAGE') {
       let percentSum = 0;
-      for (const id of selectedParticipants) {
-        const pct = parseFloat(customPercentages[id] || '0');
-        percentSum += pct;
-        const share = (parsedAmount * pct) / 100;
-        const mem = members.find((m) => m.userId === id);
-        splits.push({
-          userId: id,
-          userName: mem ? mem.name : (id === user?.id ? 'You' : 'Member'),
-          shareAmount: parseFloat(share.toFixed(2)),
-          percentage: pct,
-        });
+      for (const m of members) {
+        const pct = parseFloat(customPercentages[m.userId] || '0');
+        if (pct > 0 || selectedParticipants.includes(m.userId)) {
+          percentSum += pct;
+          const share = (parsedAmount * pct) / 100;
+          splits.push({
+            userId: m.userId,
+            userName: getShortDisplayName(
+              (m as any).user?.name ?? m.name,
+              (m as any).user?.email ?? (m as any).email
+            ),
+            shareAmount: parseFloat(share.toFixed(2)),
+            percentage: pct,
+          });
+        }
       }
       if (Math.abs(percentSum - 100) > 0.5) {
         Alert.alert(
@@ -175,6 +194,30 @@ export default function AddExpenseScreen() {
           `The percentages sum to ${percentSum.toFixed(1)}%. Total must be 100%.`
         );
         return;
+      }
+    } else if (splitMode === 'SHARES') {
+      let totalShares = 0;
+      for (const m of members) {
+        const cnt = parseFloat(customShareCounts[m.userId] ?? '1');
+        if (cnt > 0) totalShares += cnt;
+      }
+      if (totalShares <= 0) {
+        Alert.alert('Shares Required', 'Total shares must be greater than 0.');
+        return;
+      }
+      for (const m of members) {
+        const cnt = parseFloat(customShareCounts[m.userId] ?? '1');
+        if (cnt > 0) {
+          const share = (parsedAmount * cnt) / totalShares;
+          splits.push({
+            userId: m.userId,
+            userName: getShortDisplayName(
+              (m as any).user?.name ?? m.name,
+              (m as any).user?.email ?? (m as any).email
+            ),
+            shareAmount: parseFloat(share.toFixed(2)),
+          });
+        }
       }
     }
 
@@ -191,7 +234,7 @@ export default function AddExpenseScreen() {
         amount: parsedAmount,
         currency: 'INR',
         paidByUserId: paidByUserId || user?.id || '',
-        splitType: splitMode,
+        splitType: splitMode === 'SHARES' ? 'EXACT' : splitMode,
         participantIds: selectedParticipants,
         splits: cleanSplits,
       } as any);
@@ -274,6 +317,9 @@ export default function AddExpenseScreen() {
           </TouchableOpacity>
         </View>
 
+        {addExpenseMutation.isPending ? (
+          <AddExpenseSkeleton />
+        ) : (
         <ScrollView
           style={{ flex: 1 }}
           contentContainerStyle={[
@@ -330,6 +376,7 @@ export default function AddExpenseScreen() {
                 style={styles.titleInput}
                 placeholder="Enter a description"
                 placeholderTextColor={Color.textMuted}
+                maxLength={20}
                 value={title}
                 onChangeText={setTitle}
               />
@@ -346,178 +393,222 @@ export default function AddExpenseScreen() {
                 placeholder="0.00"
                 placeholderTextColor={Color.textMuted}
                 keyboardType="decimal-pad"
+                maxLength={5}
                 value={amount}
                 onChangeText={setAmount}
               />
             </View>
-
-            <View style={styles.divider} />
-
-            <View style={styles.inputRow}>
-              <View style={styles.iconCircle}>
-                <Ionicons name="chatbubble-outline" size={20} color={Color.textMuted} />
-              </View>
-              <TextInput
-                style={styles.noteInput}
-                placeholder="Add optional notes or tags"
-                placeholderTextColor={Color.textMuted}
-                value={description}
-                onChangeText={setDescription}
-              />
-            </View>
           </View>
 
-          {/* Paid By Selector */}
-          <View style={styles.section}>
-            <Text style={styles.fieldLabel}>Paid by</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              <View style={styles.chipsRow}>
-                {members.map((m) => (
+          {/* Splitwise-style "Paid by [you] and split [equally]" row */}
+          <View style={styles.splitwiseRow}>
+            <Text style={styles.splitwiseText}>Paid by</Text>
+            <TouchableOpacity
+              style={styles.splitwisePill}
+              onPress={() => setPayerModalVisible(true)}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.splitwisePillText} numberOfLines={1}>
+                {(() => {
+                  const payer = members.find((m) => m.userId === paidByUserId);
+                  if (!payer || payer.userId === user?.id) return "you";
+                  return getShortDisplayName(
+                    (payer as any).user?.name ?? payer.name,
+                    (payer as any).user?.email ?? (payer as any).email
+                  );
+                })()}
+              </Text>
+            </TouchableOpacity>
+            <Text style={styles.splitwiseText}>and split</Text>
+            <TouchableOpacity
+              style={styles.splitwisePill}
+              onPress={() => setSplitModalVisible(true)}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.splitwisePillText}>
+                {splitMode === "EQUAL"
+                  ? "equally"
+                  : splitMode === "EXACT"
+                  ? "unequally"
+                  : splitMode === "PERCENTAGE"
+                  ? "by %"
+                  : "by shares"}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Large Save Button */}
+          <TouchableOpacity
+            style={styles.bottomSaveBtn}
+            onPress={handleSave}
+            disabled={addExpenseMutation.isPending}
+            activeOpacity={0.85}
+          >
+            {addExpenseMutation.isPending ? (
+              <ActivityIndicator color={Color.white} />
+            ) : (
+              <Text style={styles.bottomSaveBtnText}>Save Expense</Text>
+            )}
+          </TouchableOpacity>
+        </ScrollView>
+        )}
+      </KeyboardAvoidingView>
+
+      {/* Payer Selection Modal (Full Screen) */}
+      <Modal
+        visible={payerModalVisible}
+        animationType="slide"
+        onRequestClose={() => setPayerModalVisible(false)}
+      >
+        <SafeAreaView style={styles.container}>
+          <View style={styles.header}>
+            <TouchableOpacity
+              onPress={() => setPayerModalVisible(false)}
+              style={styles.backBtn}
+            >
+              <Ionicons name="arrow-back" size={24} color={Color.text} />
+            </TouchableOpacity>
+            <Text style={styles.headerTitle}>Who paid?</Text>
+            <View style={{ width: 32 }} />
+          </View>
+          <ScrollView contentContainerStyle={styles.scrollContent}>
+            <View style={styles.participantsCard}>
+              {members.map((m) => {
+                const isSelected = paidByUserId === m.userId;
+                const label =
+                  m.userId === user?.id
+                    ? 'You'
+                    : getShortDisplayName(
+                        (m as any).user?.name ?? m.name,
+                        (m as any).user?.email ?? (m as any).email
+                      );
+                return (
                   <TouchableOpacity
                     key={m.userId}
-                    style={[
-                      styles.payerChip,
-                      paidByUserId === m.userId && styles.payerChipActive,
-                    ]}
-                    onPress={() => setPaidByUserId(m.userId)}
+                    style={[styles.participantRow, { justifyContent: 'space-between' }]}
+                    onPress={() => {
+                      setPaidByUserId(m.userId);
+                      setPayerModalVisible(false);
+                    }}
                   >
-                    <Text
-                      style={[
-                        styles.payerChipText,
-                        paidByUserId === m.userId && styles.payerChipTextActive,
-                      ]}
-                    >
-                      {m.userId === user?.id ? 'You' : m.name}
-                    </Text>
+                    <Text style={styles.participantName}>{label}</Text>
+                    <Ionicons
+                      name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
+                      size={22}
+                      color={isSelected ? Color.primary : Color.textMuted}
+                    />
                   </TouchableOpacity>
-                ))}
-              </View>
+                );
+              })}
+            </View>
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
+
+      {/* Split Options Modal (Full Screen, Horizontal Scrollable Tabs) */}
+      <Modal
+        visible={splitModalVisible}
+        animationType="slide"
+        onRequestClose={() => setSplitModalVisible(false)}
+      >
+        <SafeAreaView style={styles.container}>
+          <View style={styles.header}>
+            <TouchableOpacity
+              onPress={() => setSplitModalVisible(false)}
+              style={styles.backBtn}
+            >
+              <Ionicons name="arrow-back" size={24} color={Color.text} />
+            </TouchableOpacity>
+            <Text style={styles.headerTitle}>Split options</Text>
+            <TouchableOpacity
+              onPress={() => setSplitModalVisible(false)}
+              style={styles.saveTopBtn}
+            >
+              <Text style={styles.saveTopBtnText}>Done</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Horizontal Scrollable 4-Tab Bar */}
+          <View style={{ backgroundColor: Color.white, borderBottomWidth: 1, borderBottomColor: Color.border }}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.tabBarScroll}
+            >
+              {(
+                [
+                  { key: 'EQUAL', label: 'Equally' },
+                  { key: 'EXACT', label: 'Unequally' },
+                  { key: 'PERCENTAGE', label: '%' },
+                  { key: 'SHARES', label: 'Shares' },
+                ] as const
+              ).map((tab) => (
+                <TouchableOpacity
+                  key={tab.key}
+                  style={[styles.tabItemScroll, splitMode === tab.key && styles.tabItemActive]}
+                  onPress={() => setSplitMode(tab.key)}
+                >
+                  <Text
+                    style={[
+                      styles.tabText,
+                      splitMode === tab.key && styles.tabTextActive,
+                    ]}
+                  >
+                    {tab.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
             </ScrollView>
           </View>
 
-          {/* Split Mode Selector (Equal, Unequal/Exact, Percentage) */}
-          <View style={styles.section}>
-            <Text style={styles.fieldLabel}>Split Method</Text>
-            <View style={styles.splitModeRow}>
-              <TouchableOpacity
-                style={[
-                  styles.splitModeBtn,
-                  splitMode === 'EQUAL' && styles.splitModeBtnActive,
-                ]}
-                onPress={() => setSplitMode('EQUAL')}
-              >
-                <Ionicons
-                  name="pie-chart-outline"
-                  size={16}
-                  color={splitMode === 'EQUAL' ? Color.white : Color.text}
-                />
-                <Text
-                  style={[
-                    styles.splitModeBtnText,
-                    splitMode === 'EQUAL' && styles.splitModeBtnTextActive,
-                  ]}
-                >
-                  Equal (=)
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.splitModeBtn,
-                  splitMode === 'EXACT' && styles.splitModeBtnActive,
-                ]}
-                onPress={() => setSplitMode('EXACT')}
-              >
-                <Ionicons
-                  name="cash-outline"
-                  size={16}
-                  color={splitMode === 'EXACT' ? Color.white : Color.text}
-                />
-                <Text
-                  style={[
-                    styles.splitModeBtnText,
-                    splitMode === 'EXACT' && styles.splitModeBtnTextActive,
-                  ]}
-                >
-                  Unequal (₹)
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.splitModeBtn,
-                  splitMode === 'PERCENTAGE' && styles.splitModeBtnActive,
-                ]}
-                onPress={() => setSplitMode('PERCENTAGE')}
-              >
-                <Ionicons
-                  name="stats-chart-outline"
-                  size={16}
-                  color={splitMode === 'PERCENTAGE' ? Color.white : Color.text}
-                />
-                <Text
-                  style={[
-                    styles.splitModeBtnText,
-                    splitMode === 'PERCENTAGE' && styles.splitModeBtnTextActive,
-                  ]}
-                >
-                  Percentage (%)
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          {/* Split Options */}
-          <View style={styles.section}>
-            <View style={styles.splitHeader}>
-              <Text style={styles.fieldLabel}>
-                {splitMode === 'EQUAL'
-                  ? 'Split equally between'
-                  : splitMode === 'EXACT'
-                  ? 'Enter exact amount for each'
-                  : 'Enter percentage for each'}
-              </Text>
-              {splitMode === 'EQUAL' && perPersonShare > 0 && (
-                <Text style={styles.shareBadge}>
-                  ₹{perPersonShare.toFixed(2)} / person
-                </Text>
-              )}
-            </View>
-
+          <ScrollView contentContainerStyle={styles.scrollContent}>
             <View style={styles.participantsCard}>
-              {members.length === 0 ? (
-                <Text style={styles.emptyMembersText}>
-                  Add or invite members to this group to split costs.
-                </Text>
-              ) : (
-                members.map((m) => {
-                  const isChecked = selectedParticipants.includes(m.userId);
-                  return (
-                    <View key={m.userId} style={styles.participantRowContainer}>
+              {members.map((m) => {
+                const isChecked = selectedParticipants.includes(m.userId);
+                const memberName = getShortDisplayName(
+                  (m as any).user?.name ?? m.name,
+                  (m as any).user?.email ?? (m as any).email
+                );
+                const parsedAmt = parseFloat(amount) || 0;
+                const totalShares = members.reduce(
+                  (acc, mem) => acc + (parseFloat(customShareCounts[mem.userId] ?? '1') || 0),
+                  0
+                );
+                const myShareCount = parseFloat(customShareCounts[m.userId] ?? '1') || 0;
+                const shareRupees =
+                  totalShares > 0 && parsedAmt > 0
+                    ? (parsedAmt * myShareCount) / totalShares
+                    : 0;
+
+                return (
+                  <View key={m.userId} style={styles.participantRowContainer}>
+                    <View style={styles.participantRow}>
                       <TouchableOpacity
-                        style={styles.participantRow}
-                        onPress={() => toggleParticipant(m.userId)}
-                        activeOpacity={0.7}
+                        style={styles.participantLeft}
+                        onPress={() => {
+                          if (splitMode === 'EQUAL') toggleParticipant(m.userId);
+                        }}
+                        activeOpacity={splitMode === 'EQUAL' ? 0.7 : 1}
                       >
-                        <View style={styles.participantLeft}>
+                        {splitMode === 'EQUAL' && (
                           <Ionicons
                             name={isChecked ? 'checkbox' : 'square-outline'}
                             size={22}
                             color={isChecked ? Color.primary : Color.textMuted}
                           />
-                          <Text style={styles.participantName}>
-                            {m.name} {m.userId === user?.id ? '(You)' : ''}
-                          </Text>
-                        </View>
-                        {isChecked && splitMode === 'EQUAL' && perPersonShare > 0 && (
-                          <Text style={styles.participantShare}>
-                            ₹{perPersonShare.toFixed(2)}
-                          </Text>
                         )}
+                        <Text style={styles.participantName}>
+                          {memberName} {m.userId === user?.id ? '(You)' : ''}
+                        </Text>
                       </TouchableOpacity>
 
-                      {/* Custom input fields for Unequal and Percentage splits */}
-                      {isChecked && splitMode === 'EXACT' && (
+                      {splitMode === 'EQUAL' && isChecked && perPersonShare > 0 && (
+                        <Text style={styles.participantShare}>
+                          ₹{perPersonShare.toFixed(2)}
+                        </Text>
+                      )}
+
+                      {splitMode === 'EXACT' && (
                         <View style={styles.customSplitInputRow}>
                           <Text style={styles.customSplitCurrency}>₹</Text>
                           <TextInput
@@ -533,7 +624,7 @@ export default function AddExpenseScreen() {
                         </View>
                       )}
 
-                      {isChecked && splitMode === 'PERCENTAGE' && (
+                      {splitMode === 'PERCENTAGE' && (
                         <View style={styles.customSplitInputRow}>
                           <TextInput
                             style={styles.customSplitInput}
@@ -551,28 +642,78 @@ export default function AddExpenseScreen() {
                           <Text style={styles.customSplitCurrency}>%</Text>
                         </View>
                       )}
+
+                      {splitMode === 'SHARES' && (
+                        <View style={styles.customSplitInputRow}>
+                          <TextInput
+                            style={styles.customSplitInput}
+                            placeholder="1"
+                            placeholderTextColor={Color.textMuted}
+                            keyboardType="decimal-pad"
+                            value={customShareCounts[m.userId] ?? '1'}
+                            onChangeText={(val) =>
+                              setCustomShareCounts({
+                                ...customShareCounts,
+                                [m.userId]: val,
+                              })
+                            }
+                          />
+                          <Text style={styles.customSplitCurrency}>
+                            {shareRupees > 0 ? `₹${shareRupees.toFixed(0)}` : 'sh'}
+                          </Text>
+                        </View>
+                      )}
                     </View>
-                  );
-                })
+                  </View>
+                );
+              })}
+            </View>
+          </ScrollView>
+
+          {/* Live Footer */}
+          <View style={[styles.modalFooter, { backgroundColor: Color.white, paddingBottom: 16 }]}>
+              {splitMode === 'EQUAL' && (
+                <Text style={styles.modalFooterText}>
+                  {selectedParticipants.length} selected •{' '}
+                  {perPersonShare > 0 ? `₹${perPersonShare.toFixed(2)} / person` : 'Enter amount'}
+                </Text>
+              )}
+              {splitMode === 'EXACT' && (() => {
+                const total = parseFloat(amount) || 0;
+                const sum = members.reduce(
+                  (acc, m) => acc + (parseFloat(customShares[m.userId] || '0') || 0),
+                  0
+                );
+                const left = total - sum;
+                return (
+                  <Text style={styles.modalFooterText}>
+                    ₹{sum.toFixed(2)} of ₹{total.toFixed(2)} • ₹{left.toFixed(2)} left
+                  </Text>
+                );
+              })()}
+              {splitMode === 'PERCENTAGE' && (() => {
+                const sum = members.reduce(
+                  (acc, m) => acc + (parseFloat(customPercentages[m.userId] || '0') || 0),
+                  0
+                );
+                return (
+                  <Text style={styles.modalFooterText}>
+                    {sum.toFixed(1)}% of 100% • {(100 - sum).toFixed(1)}% left
+                  </Text>
+                );
+              })()}
+              {splitMode === 'SHARES' && (
+                <Text style={styles.modalFooterText}>
+                  Total shares:{' '}
+                  {members.reduce(
+                    (acc, m) => acc + (parseFloat(customShareCounts[m.userId] ?? '1') || 0),
+                    0
+                  )}
+                </Text>
               )}
             </View>
-          </View>
-
-          {/* Large Save Button */}
-          <TouchableOpacity
-            style={styles.bottomSaveBtn}
-            onPress={handleSave}
-            disabled={addExpenseMutation.isPending}
-            activeOpacity={0.85}
-          >
-            {addExpenseMutation.isPending ? (
-              <ActivityIndicator color={Color.white} />
-            ) : (
-              <Text style={styles.bottomSaveBtnText}>Save Expense</Text>
-            )}
-          </TouchableOpacity>
-        </ScrollView>
-      </KeyboardAvoidingView>
+        </SafeAreaView>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -612,6 +753,110 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: 20,
     paddingBottom: 50,
+  },
+  splitwiseRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginVertical: 16,
+    paddingHorizontal: 8,
+  },
+  splitwiseText: {
+    fontSize: 15,
+    color: Color.text,
+    fontWeight: '500',
+  },
+  splitwisePill: {
+    backgroundColor: Color.white,
+    borderWidth: 1,
+    borderColor: Color.border,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    maxWidth: 140,
+  },
+  splitwisePillText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: Color.primary,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: Color.white,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 20,
+    paddingBottom: 32,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: Color.text,
+  },
+  modalDoneText: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: Color.primary,
+  },
+  tabBarScroll: {
+    flexDirection: 'row',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  tabItemScroll: {
+    paddingHorizontal: 18,
+    paddingVertical: 8,
+    borderRadius: 20,
+    backgroundColor: Color.background,
+  },
+  tabBar: {
+    flexDirection: 'row',
+    backgroundColor: Color.background,
+    borderRadius: 10,
+    padding: 4,
+    marginBottom: 14,
+  },
+  tabItem: {
+    flex: 1,
+    paddingVertical: 8,
+    alignItems: 'center',
+    borderRadius: 8,
+  },
+  tabItemActive: {
+    backgroundColor: Color.primary,
+  },
+  tabText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Color.text,
+  },
+  tabTextActive: {
+    color: Color.white,
+  },
+  modalFooter: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: Color.border,
+    alignItems: 'center',
+  },
+  modalFooterText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Color.text,
   },
   fieldLabel: {
     fontSize: 13,

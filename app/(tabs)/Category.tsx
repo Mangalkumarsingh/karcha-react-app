@@ -1,3 +1,4 @@
+import { BalancesTabSkeleton } from '@/components/ShimmerSkeleton';
 import { Color } from '@/src/constants/color';
 import { useMyGroups } from '@/src/hooks/useSplitwise';
 import { GroupItem } from '@/src/types/splitwise';
@@ -57,23 +58,27 @@ export default function BalancesTabScreen() {
       </View>
 
       {/* Summary 2-column cards */}
-      <View style={styles.statRow}>
-        <View style={[styles.statCard, { borderLeftColor: Color.positive }]}>
-          <Text style={styles.statLabel}>You are owed</Text>
-          <Text style={[styles.statAmount, { color: Color.positive }]}>
-            ₹{totalOwed.toFixed(2)}
-          </Text>
-        </View>
+      {isLoading ? (
+        <BalancesTabSkeleton count={4} />
+      ) : (
+        <>
+          <View style={styles.statRow}>
+            <View style={[styles.statCard, { borderLeftColor: Color.positive }]}>
+              <Text style={styles.statLabel}>You are owed</Text>
+              <Text style={[styles.statAmount, { color: Color.positive }]}>
+                ₹{totalOwed.toFixed(2)}
+              </Text>
+            </View>
 
-        <View style={[styles.statCard, { borderLeftColor: Color.negative }]}>
-          <Text style={styles.statLabel}>You owe</Text>
-          <Text style={[styles.statAmount, { color: Color.negative }]}>
-            ₹{totalOwing.toFixed(2)}
-          </Text>
-        </View>
-      </View>
+            <View style={[styles.statCard, { borderLeftColor: Color.negative }]}>
+              <Text style={styles.statLabel}>You owe</Text>
+              <Text style={[styles.statAmount, { color: Color.negative }]}>
+                ₹{totalOwing.toFixed(2)}
+              </Text>
+            </View>
+          </View>
 
-      <ScrollView
+          <ScrollView
         contentContainerStyle={styles.listContent}
         refreshControl={
           <RefreshControl
@@ -189,6 +194,8 @@ export default function BalancesTabScreen() {
           </View>
         )}
       </ScrollView>
+        </>
+      )}
     </SafeAreaView>
   );
 }

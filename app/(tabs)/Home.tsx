@@ -1,6 +1,15 @@
+import {
+  CreateGroupSkeleton,
+  FriendsListSkeleton,
+  HomeGroupsSkeleton,
+  HomeSummarySkeleton,
+} from '@/components/ShimmerSkeleton';
 import { splitwiseApi } from '@/src/api/splitwiseService';
 import { Color } from '@/src/constants/color';
+import { QR_CONSTANTS } from '@/src/constants/qr';
+import { getShortDisplayName } from '@/src/utils/displayName';
 import { useAuth } from '@/src/context/AuthContext';
+import { QrUtils } from '@/src/utils/qrUtils';
 import {
   queryKeys,
   useAddFriendToGroup,
@@ -18,6 +27,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
+import QRCode from 'react-native-qrcode-svg';
 import {
   ActivityIndicator,
   Alert,
@@ -91,6 +101,9 @@ export default function GroupsScreen() {
   const router = useRouter();
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const [qrModalVisible, setQrModalVisible] = useState(false);
+  const emailInitial = QrUtils.getEmailInitial(user?.email, user?.name);
+  const myQrValue = QrUtils.buildFriendQrPayload(user);
 
   // Queries
   const { data: groups = [], isLoading, isRefetching, refetch } = useMyGroups();
@@ -416,7 +429,14 @@ export default function GroupsScreen() {
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       {/* Top Header */}
       <View style={styles.header}>
-        <View>
+        <View style={styles.headerLeft}>
+          <TouchableOpacity
+            style={styles.profileQrAvatar}
+            onPress={() => setQrModalVisible(true)}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.profileQrAvatarText}>{emailInitial}</Text>
+          </TouchableOpacity>
           <Text style={styles.headerTitle}>Karcha..</Text>
         </View>
 
@@ -451,57 +471,61 @@ export default function GroupsScreen() {
       </View>
 
       {/* Overall Balance Summary Card & Monthly Expense Card */}
-      <View style={styles.summaryCard}>
-        {/* Row 1: Total Lena Hai (You Receive) & Total Dena Hai (You Pay) */}
-        <View style={styles.splitRow}>
-          {/* 1st: Total Lena Hai (To Receive) */}
-          <View style={styles.balanceBlock}>
-            <View style={styles.balanceHeaderRow}>
-              <View style={[styles.balanceIconBubble, { backgroundColor: Color.positiveBg }]}>
-                <Ionicons name="arrow-down-circle" size={16} color={Color.positive} />
+      {isLoading ? (
+        <HomeSummarySkeleton />
+      ) : (
+        <View style={styles.summaryCard}>
+          {/* Row 1: Total Lena Hai (You Receive) & Total Dena Hai (You Pay) */}
+          <View style={styles.splitRow}>
+            {/* 1st: Total Lena Hai (To Receive) */}
+            <View style={styles.balanceBlock}>
+              <View style={styles.balanceHeaderRow}>
+                <View style={[styles.balanceIconBubble, { backgroundColor: Color.positiveBg }]}>
+                  <Ionicons name="arrow-down-circle" size={16} color={Color.positive} />
+                </View>
+                <Text style={styles.summaryLabel}>You'll Receive</Text>
               </View>
-              <Text style={styles.summaryLabel}>You'll Receive</Text>
+              
+              <Text style={[styles.summaryAmount, { color: Color.positive }]}>
+                ₹{totalToReceive.toFixed(2)}
+              </Text>
             </View>
-            
-            <Text style={[styles.summaryAmount, { color: Color.positive }]}>
-              ₹{totalToReceive.toFixed(2)}
-            </Text>
+
+            {/* Center Divider Line */}
+            <View style={styles.verticalDivider} />
+
+            {/* 2nd: Total Dena Hai (To Pay) */}
+            <View style={styles.balanceBlock}>
+              <View style={styles.balanceHeaderRow}>
+                <View style={[styles.balanceIconBubble, { backgroundColor: Color.negativeBg }]}>
+                  <Ionicons name="arrow-up-circle" size={16} color={Color.negative} />
+                </View>
+                <Text style={styles.summaryLabel}>You'll Pay</Text>
+              </View>
+              <Text style={[styles.summaryAmount, { color: Color.negative }]}>
+                ₹{totalToPay.toFixed(2)}
+              </Text>
+            </View>
           </View>
 
-          {/* Center Divider Line */}
-          <View style={styles.verticalDivider} />
-
-          {/* 2nd: Total Dena Hai (To Pay) */}
-          <View style={styles.balanceBlock}>
-            <View style={styles.balanceHeaderRow}>
-              <View style={[styles.balanceIconBubble, { backgroundColor: Color.negativeBg }]}>
-                <Ionicons name="arrow-up-circle" size={16} color={Color.negative} />
+          {/* 3rd: This Month's Kharcha */}
+          <View style={styles.monthlySpendDivider} />
+          <View style={styles.monthlySpendRow}>
+            <View style={styles.monthlySpendLeft}>
+              <View style={styles.calendarIconCircle}>
+                <Ionicons name="calendar-outline" size={16} color={Color.primary} />
               </View>
-              <Text style={styles.summaryLabel}>You'll Pay</Text>
+              <View>
+                <Text style={styles.monthlySpendLabel}>Monthly Kharcha</Text>
+                <Text style={styles.monthlySpendSub}>Your share this month</Text>
+              </View>
             </View>
-            <Text style={[styles.summaryAmount, { color: Color.negative }]}>
-              ₹{totalToPay.toFixed(2)}
+            <Text style={styles.monthlySpendAmount}>
+              ₹{currentMonthUserExpense ? currentMonthUserExpense.toFixed(2) : '0.00'}
             </Text>
           </View>
         </View>
-
-        {/* 3rd: This Month's Kharcha */}
-        <View style={styles.monthlySpendDivider} />
-        <View style={styles.monthlySpendRow}>
-          <View style={styles.monthlySpendLeft}>
-            <View style={styles.calendarIconCircle}>
-              <Ionicons name="calendar-outline" size={16} color={Color.primary} />
-            </View>
-            <View>
-              <Text style={styles.monthlySpendLabel}>Monthly Kharcha</Text>
-              <Text style={styles.monthlySpendSub}>Your share this month</Text>
-            </View>
-          </View>
-          <Text style={styles.monthlySpendAmount}>
-            ₹{currentMonthUserExpense ? currentMonthUserExpense.toFixed(2) : '0.00'}
-          </Text>
-        </View>
-      </View>
+      )}
 
       {/* Search Input */}
       {/* <View style={styles.searchContainer}> */}
@@ -522,10 +546,7 @@ export default function GroupsScreen() {
 
       {/* Groups List */}
       {isLoading ? (
-        <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color={Color.primary} />
-          <Text style={styles.loadingText}>Fetching your groups...</Text>
-        </View>
+        <HomeGroupsSkeleton count={5} />
       ) : filteredGroups.length === 0 ? (
         <View style={styles.emptyContainer}>
           <View style={styles.emptyIconCircle}>
@@ -637,6 +658,10 @@ export default function GroupsScreen() {
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="on-drag"
             >
+              {(isFinalizingGroup || createGroupMutation.isPending) ? (
+                <CreateGroupSkeleton />
+              ) : (
+                <>
               <Text style={styles.fieldLabel}>Group Name *</Text>
               <TextInput
                 style={styles.modalInput}
@@ -646,7 +671,7 @@ export default function GroupsScreen() {
                 onChangeText={setNewGroupName}
               />
 
-              <Text style={styles.fieldLabel}>Description (Optional)</Text>
+              <Text style={styles.fieldLabel}>Description</Text>
               <TextInput
                 style={styles.modalInput}
                 placeholder="Short description or purpose..."
@@ -654,193 +679,6 @@ export default function GroupsScreen() {
                 value={newGroupDesc}
                 onChangeText={setNewGroupDesc}
               />
-
-              <Text style={styles.fieldLabel}>Currency</Text>
-              <View style={styles.currencyRow}>
-                {['INR', 'USD', 'EUR', 'GBP'].map((curr) => (
-                  <TouchableOpacity
-                    key={curr}
-                    style={[
-                      styles.currencyChip,
-                      newGroupCurrency === curr && styles.currencyChipActive,
-                    ]}
-                    onPress={() => setNewGroupCurrency(curr)}
-                  >
-                    <Text
-                      style={[
-                        styles.currencyChipText,
-                        newGroupCurrency === curr && styles.currencyChipTextActive,
-                      ]}
-                    >
-                      {curr}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              {/* Add Members Section */}
-              <View style={styles.addMemberCard}>
-                <Text style={styles.addMemberTitle}>Add Members (Optional)</Text>
-                <Text style={styles.addMemberSubtitle}>
-                  Verify members by email OTP or pick from your friends. If you cancel group creation, the group will not be created.
-                </Text>
-
-                {verifiedMembers.length > 0 && (
-                  <View style={styles.verifiedChipsWrap}>
-                    {verifiedMembers.map((m) => (
-                      <View key={m.userId} style={styles.verifiedMemberChip}>
-                        <Ionicons name="checkmark-circle" size={16} color={Color.primary} />
-                        <Text style={styles.verifiedMemberChipText} numberOfLines={1}>
-                          {m.name}
-                        </Text>
-                      </View>
-                    ))}
-                  </View>
-                )}
-
-                <Text style={styles.fieldLabel}>Email Address</Text>
-                <TextInput
-                  style={styles.modalInput}
-                  placeholder="friend@example.com"
-                  placeholderTextColor={Color.textMuted}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  value={memberEmail}
-                  onChangeText={(val) => {
-                    setMemberEmail(val);
-                    if (otpSent) {
-                      setOtpSent(false);
-                      setMemberOtp('');
-                    }
-                  }}
-                />
-
-                <Text style={styles.fieldLabel}>Name (Optional)</Text>
-                <TextInput
-                  style={styles.modalInput}
-                  placeholder="e.g. Rahul"
-                  placeholderTextColor={Color.textMuted}
-                  value={memberName}
-                  onChangeText={setMemberName}
-                />
-
-                {!otpSent ? (
-                  <TouchableOpacity
-                    style={[
-                      styles.otpActionBtn,
-                      requestOtpMutation.isPending && { opacity: 0.7 },
-                    ]}
-                    onPress={handleRequestMemberOtp}
-                    disabled={requestOtpMutation.isPending}
-                  >
-                    {requestOtpMutation.isPending ? (
-                      <ActivityIndicator color={Color.primary} size="small" />
-                    ) : (
-                      <>
-                        <Ionicons name="person-add-outline" size={16} color={Color.primary} />
-                        <Text style={styles.otpActionBtnText}>Send Verification OTP</Text>
-                      </>
-                    )}
-                  </TouchableOpacity>
-                ) : (
-                  <View style={styles.otpVerifyBox}>
-                    <Text style={styles.fieldLabel}>Enter OTP *</Text>
-                    <TextInput
-                      style={styles.modalInput}
-                      placeholder="Enter 6-digit OTP"
-                      placeholderTextColor={Color.textMuted}
-                      keyboardType="number-pad"
-                      maxLength={6}
-                      value={memberOtp}
-                      onChangeText={(val) => setMemberOtp(val.replace(/[^0-9]/g, ''))}
-                    />
-                    <TouchableOpacity
-                      style={[
-                        styles.verifyOtpBtn,
-                        verifyAndAddMutation.isPending && { opacity: 0.7 },
-                      ]}
-                      onPress={handleVerifyMemberOtp}
-                      disabled={verifyAndAddMutation.isPending}
-                    >
-                      {verifyAndAddMutation.isPending ? (
-                        <ActivityIndicator color={Color.white} size="small" />
-                      ) : (
-                        <Text style={styles.verifyOtpBtnText}>Verify OTP & Add Member</Text>
-                      )}
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.resendOtpLink}
-                      onPress={handleRequestMemberOtp}
-                      disabled={resendTimer > 0 || requestOtpMutation.isPending}
-                    >
-                      <Text
-                        style={[
-                          styles.resendOtpLinkText,
-                          resendTimer > 0 && { color: Color.textMuted },
-                        ]}
-                      >
-                        {resendTimer > 0 ? `Resend OTP in ${resendTimer}s` : 'Resend OTP'}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                )}
-
-                {/* Existing Verified Friends */}
-                <View style={styles.friendsSectionHeader}>
-                  <Text style={styles.friendsSectionTitle}>Verified Friends</Text>
-                  {loadingFriends && <ActivityIndicator size="small" color={Color.primary} />}
-                </View>
-
-                {!loadingFriends && friends.length === 0 ? (
-                  <Text style={styles.noFriendsHint}>
-                    No verified friends yet. Verify someone via email above!
-                  </Text>
-                ) : (
-                  friends.map((friend) => {
-                    const isVerifiedAlready = verifiedMembers.some((m) => m.userId === friend.id);
-                    const isSelected = isVerifiedAlready || !!selectedFriendIds[friend.id];
-                    return (
-                      <View key={friend.id} style={styles.friendPickerRow}>
-                        <View style={styles.friendPickerAvatar}>
-                          <Text style={styles.friendPickerAvatarText}>
-                            {(friend.name || friend.email || '?').charAt(0).toUpperCase()}
-                          </Text>
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.friendPickerName} numberOfLines={1}>
-                            {friend.name || 'Friend'}
-                          </Text>
-                          {!!friend.email && (
-                            <Text style={styles.friendPickerEmail} numberOfLines={1}>
-                              {friend.email}
-                            </Text>
-                          )}
-                        </View>
-                        <TouchableOpacity
-                          style={[
-                            styles.friendSelectBtn,
-                            isSelected && styles.friendSelectBtnActive,
-                          ]}
-                          onPress={() => {
-                            if (!isVerifiedAlready) toggleFriendSelection(friend.id);
-                          }}
-                          disabled={isVerifiedAlready}
-                        >
-                          <Text
-                            style={[
-                              styles.friendSelectBtnText,
-                              isSelected && styles.friendSelectBtnTextActive,
-                            ]}
-                          >
-                            {isSelected ? 'Added ✓' : 'Add'}
-                          </Text>
-                        </TouchableOpacity>
-                      </View>
-                    );
-                  })
-                )}
-              </View>
 
               <View style={styles.modalActionsRow}>
                 <TouchableOpacity
@@ -871,9 +709,131 @@ export default function GroupsScreen() {
                   )}
                 </TouchableOpacity>
               </View>
+                </>
+              )}
             </ScrollView>
           </KeyboardAvoidingView>
-        </SafeAreaView>
+          {/* My QR Code Modal (PhonePe-style) */}
+      <Modal
+        visible={qrModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setQrModalVisible(false)}
+      >
+        <View style={styles.qrModalOverlay}>
+          <View style={styles.qrModalCard}>
+            <View style={styles.qrModalHeader}>
+              <Text style={styles.qrModalTitle}>My QR Code</Text>
+              <TouchableOpacity
+                onPress={() => setQrModalVisible(false)}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons name="close" size={24} color={Color.text} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.qrUserBadge}>
+              <View style={styles.qrUserAvatarLarge}>
+                <Text style={styles.qrUserAvatarLargeText}>{emailInitial}</Text>
+              </View>
+              <Text style={styles.qrUserName} numberOfLines={1}>
+                {user?.name || 'Kharcha User'}
+              </Text>
+              {!!user?.email && (
+                <Text style={styles.qrUserEmail} numberOfLines={1}>
+                  {user.email}
+                </Text>
+              )}
+            </View>
+
+            <View style={styles.qrBox}>
+              <QRCode
+                value={myQrValue}
+                size={QR_CONSTANTS.QR_SIZE}
+                color={Color.text}
+                backgroundColor={Color.white}
+              />
+            </View>
+
+            <Text style={styles.qrHintText}>
+              Ask your friend to scan this QR code from the Add Friend screen to connect instantly.
+            </Text>
+
+            <TouchableOpacity
+              style={styles.qrScanShortcutBtn}
+              activeOpacity={0.85}
+              onPress={() => {
+                setQrModalVisible(false);
+                router.push('/(tabs)/Friends');
+              }}
+            >
+              <Ionicons name="qr-code-outline" size={18} color={Color.white} />
+              <Text style={styles.qrScanShortcutText}>Open Friend Scanner</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+      </Modal>
+      {/* My QR Code Modal (PhonePe-style) */}
+      <Modal
+        visible={qrModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setQrModalVisible(false)}
+      >
+        <View style={styles.qrModalOverlay}>
+          <View style={styles.qrModalCard}>
+            <View style={styles.qrModalHeader}>
+              <Text style={styles.qrModalTitle}>My QR Code</Text>
+              <TouchableOpacity
+                onPress={() => setQrModalVisible(false)}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons name="close" size={24} color={Color.text} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.qrUserBadge}>
+              <View style={styles.qrUserAvatarLarge}>
+                <Text style={styles.qrUserAvatarLargeText}>{emailInitial}</Text>
+              </View>
+              <Text style={styles.qrUserName} numberOfLines={1}>
+                {user?.name || 'Kharcha User'}
+              </Text>
+              {!!user?.email && (
+                <Text style={styles.qrUserEmail} numberOfLines={1}>
+                  {user.email}
+                </Text>
+              )}
+            </View>
+
+            <View style={styles.qrBox}>
+              <QRCode
+                value={myQrValue}
+                size={QR_CONSTANTS.QR_SIZE}
+                color={Color.text}
+                backgroundColor={Color.white}
+              />
+            </View>
+
+            <Text style={styles.qrHintText}>
+              Ask your friend to scan this QR code from the Add Friend screen to connect instantly.
+            </Text>
+
+            <TouchableOpacity
+              style={styles.qrScanShortcutBtn}
+              activeOpacity={0.85}
+              onPress={() => {
+                setQrModalVisible(false);
+                router.push('/(tabs)/Friends');
+              }}
+            >
+              <Ionicons name="qr-code-outline" size={18} color={Color.white} />
+              <Text style={styles.qrScanShortcutText}>Open Friend Scanner</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
       </Modal>
     </SafeAreaView>
   );
@@ -1607,5 +1567,113 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: Color.textSecondary,
+  },
+  headerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  profileQrAvatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 14,
+    backgroundColor: Color.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: Color.primary,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  profileQrAvatarText: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: Color.white,
+  },
+  qrModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.65)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  qrModalCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: Color.white,
+    borderRadius: 24,
+    padding: 22,
+    alignItems: 'center',
+  },
+  qrModalHeader: {
+    width: '100%',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  qrModalTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: Color.text,
+  },
+  qrUserBadge: {
+    alignItems: 'center',
+    marginBottom: 18,
+  },
+  qrUserAvatarLarge: {
+    width: 54,
+    height: 54,
+    borderRadius: 18,
+    backgroundColor: Color.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  qrUserAvatarLargeText: {
+    fontSize: 24,
+    fontWeight: '800',
+    color: Color.white,
+  },
+  qrUserName: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: Color.text,
+  },
+  qrUserEmail: {
+    fontSize: 13,
+    color: Color.textSecondary,
+    marginTop: 2,
+  },
+  qrBox: {
+    padding: 16,
+    backgroundColor: Color.white,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: Color.border,
+    marginBottom: 16,
+  },
+  qrHintText: {
+    fontSize: 13,
+    color: Color.textSecondary,
+    textAlign: 'center',
+    lineHeight: 19,
+    marginBottom: 18,
+  },
+  qrScanShortcutBtn: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: Color.primary,
+    paddingVertical: 14,
+    borderRadius: 14,
+  },
+  qrScanShortcutText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: Color.white,
   },
 });

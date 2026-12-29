@@ -104,6 +104,12 @@ export const splitwiseApi = {
       { friendUserId }
     ),
 
+  addFriendByQr: (friendUserId: string) =>
+    api.post<{ success?: boolean; message?: string; friend?: any }>(
+      '/groups/friends/add-by-qr',
+      { friendUserId }
+    ),
+
   getGroupExpenseActivity: (groupId: string, days: number = 7) =>
     api.get<GroupExpenseActivityResponse>(
       `/groups/${groupId}/expenses/activity`,

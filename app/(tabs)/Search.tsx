@@ -1,4 +1,5 @@
 import { splitwiseApi } from '@/src/api/splitwiseService';
+import { SearchActivitySkeleton } from '@/components/ShimmerSkeleton';
 import { Color } from '@/src/constants/color';
 import { useMyGroups } from '@/src/hooks/useSplitwise';
 import { GroupExpenseActivityItem } from '@/src/types/splitwise';
@@ -7,7 +8,6 @@ import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import {
-  ActivityIndicator,
   FlatList,
   RefreshControl,
   StyleSheet,
@@ -190,9 +190,7 @@ export default function ActivityScreen() {
 
       {/* Activity List */}
       {loadingGroups || loadingActivity ? (
-        <View style={styles.centerBox}>
-          <ActivityIndicator size="large" color={Color.primary} />
-        </View>
+        <SearchActivitySkeleton count={5} />
       ) : groups.length === 0 ? (
         <View style={styles.centerBox}>
           <Ionicons name="people-outline" size={40} color={Color.textMuted} />

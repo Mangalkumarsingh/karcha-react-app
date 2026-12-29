@@ -1,4 +1,9 @@
+import {
+  GroupDetailHeaderSkeleton,
+  GroupExpensesSkeleton,
+} from '@/components/ShimmerSkeleton';
 import { Color } from '@/src/constants/color';
+import { getShortDisplayName } from '@/src/utils/displayName';
 import { useAuth } from '@/src/context/AuthContext';
 import {
   useDeleteGroup,
@@ -260,14 +265,20 @@ export default function GroupDetailScreen() {
 
           {/* User's Share Breakdown */}
           <View style={styles.expenseRight}>
-            <Text style={styles.expenseShareLabel}>Your share</Text>
+            <Text style={styles.expenseShareLabel}>
+              {isMePayer ? 'You lent' : userShare > 0 ? 'You borrowed' : 'Not involved'}
+            </Text>
             <Text
               style={[
                 styles.expenseShareAmount,
-                userShare > 0 ? { color: Color.text } : { color: Color.textMuted },
+                isMePayer
+                  ? { color: Color.positive }
+                  : userShare > 0
+                  ? { color: Color.negative }
+                  : { color: Color.textMuted },
               ]}
             >
-              ₹{userShare.toFixed(2)}
+              ₹{(isMePayer ? Math.max(0, item.amount - userShare) : userShare).toFixed(2)}
             </Text>
           </View>
         </TouchableOpacity>
@@ -278,6 +289,10 @@ export default function GroupDetailScreen() {
 
   // Render header component of the single FlatList
   const renderListHeader = () => {
+    if (groupLoading || balancesLoading) {
+      return <GroupDetailHeaderSkeleton />;
+    }
+
     const isPositive = overallNetBalance > 0.01;
     const isNegative = overallNetBalance < -0.01;
 
@@ -293,76 +308,39 @@ export default function GroupDetailScreen() {
           <Text style={styles.memberCountText}>
             {memberCount} {memberCount === 1 ? 'member' : 'members'}
           </Text>
-          <TouchableOpacity
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              alignSelf: 'flex-start',
-              marginTop: 10,
-              paddingHorizontal: 12,
-              paddingVertical: 7,
-              borderRadius: 8,
-              backgroundColor: '#E6F7F3',
-              borderWidth: 1,
-              borderColor: Color.primary,
-              gap: 6,
-            }}
-            onPress={() =>
-              router.push({
-                pathname: '/AddGroupMembers',
-                params: { groupId: id, groupName: group?.name || '' },
-              })
-            }
-          >
-            <Ionicons name="person-add-outline" size={16} color={Color.primary} />
-            <Text style={{ color: Color.primary, fontWeight: '600', fontSize: 13 }}>
-              Add Member
-            </Text>
-          </TouchableOpacity>
         </View>
 
-        {/* Section 2: Overall Group Balance */}
-        <View style={styles.balanceStatusBox}>
-          {balancesLoading || groupLoading ? (
-            <ActivityIndicator size="small" color={Color.primary} />
-          ) : isPositive ? (
-            <View style={styles.balanceBadgePositive}>
-              <Ionicons name="arrow-down-circle" size={18} color={Color.positive} />
-              <Text style={styles.balanceTextPositive}>
-                You are owed ₹{overallNetBalance.toFixed(2)}
-              </Text>
+        {/* Section 2 & 3: Overall Group Balance + 2-Member Preview (hidden when no expenses) */}
+        {allExpenses.length > 0 ? (
+          <>
+            <View style={styles.balanceStatusBox}>
+              {balancesLoading || groupLoading ? (
+                <ActivityIndicator size="small" color={Color.primary} />
+              ) : isPositive ? (
+                <View style={styles.balanceBadgePositive}>
+                  <Ionicons name="arrow-down-circle" size={18} color={Color.positive} />
+                  <Text style={styles.balanceTextPositive}>
+                    You are owed ₹{overallNetBalance.toFixed(2)}
+                  </Text>
+                </View>
+              ) : isNegative ? (
+                <View style={styles.balanceBadgeNegative}>
+                  <Ionicons name="arrow-up-circle" size={18} color={Color.negative} />
+                  <Text style={styles.balanceTextNegative}>
+                    You owe ₹{Math.abs(overallNetBalance).toFixed(2)}
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.balanceBadgeSettled}>
+                  <Ionicons name="checkmark-circle-outline" size={18} color={Color.settled} /> 
+                  <Text style={styles.balanceTextSettled}>You are all settled up</Text>
+                </View>
+              )}
             </View>
-          ) : isNegative ? (
-            <View style={styles.balanceBadgeNegative}>
-              <Ionicons name="arrow-up-circle" size={18} color={Color.negative} />
-              <Text style={styles.balanceTextNegative}>
-                You owe ₹{Math.abs(overallNetBalance).toFixed(2)}
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.balanceBadgeSettled}>
-              <Ionicons name="checkmark-circle-outline" size={18} color={Color.settled} /> 
-              <Text style={styles.balanceTextSettled}>You are all settled up</Text>
-            </View>
-          )}
-        </View>
 
-        {/* Section 3: Group Members Balance Preview */}
-        <View style={styles.balancesSection}>
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionTitle}>Balances</Text>
-          </View>
-
-          {previewTransfers.length === 0 ? (
-            <View style={styles.settledPreviewCard}>
-              <Ionicons name="checkmark-done" size={24} color={Color.positive} />
-              <Text style={styles.settledPreviewText}>
-                No outstanding balances for you in this group.
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.previewContainer}>
-              {previewTransfers.map((item, index) => {
+            {/* Section 3: Compact 2-Member Preview + More Button */}
+            <View style={{ marginBottom: 16 }}>
+              {previewTransfers.slice(0, 2).map((item, index) => {
                 const isToMe =
                   item.toUserId === currentUserId ||
                   (currentUserId === 'usr_me' && item.toUserId?.includes('me'));
@@ -376,30 +354,31 @@ export default function GroupDetailScreen() {
                 let isRed = false;
 
                 if (isToMe) {
-                  displayName = item.fromUserName || 'Member';
+                  displayName = getShortDisplayName(item.fromUserName, null);
                   relationLabel = 'Owes you';
                   isGreen = true;
                 } else if (isFromMe) {
-                  displayName = item.toUserName || 'Member';
+                  displayName = getShortDisplayName(item.toUserName, null);
                   relationLabel = 'You owe';
                   isRed = true;
                 } else {
-                  displayName = item.fromUserName;
-                  relationLabel = `Owes ${item.toUserName}`;
+                  displayName = getShortDisplayName(item.fromUserName, null);
+                  relationLabel = `Owes ${getShortDisplayName(item.toUserName, null)}`;
                 }
 
                 return (
-                  <View key={`${item.fromUserId}-${item.toUserId}-${index}`} style={styles.previewRow}>
-                    <View style={styles.memberAvatar}>
-                      <Text style={styles.memberAvatarText}>
-                        {getInitials(displayName)}
-                      </Text>
-                    </View>
-
-                    <View style={styles.previewMemberInfo}>
-                      <Text style={styles.previewMemberName} numberOfLines={1}>
-                        {displayName}
-                      </Text>
+                  <View
+                    key={`${item.fromUserId}-${item.toUserId}-${index}`}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      paddingVertical: 8,
+                      paddingHorizontal: 4,
+                    }}
+                  >
+                    <Text style={styles.previewMemberName} numberOfLines={1}>
+                      {displayName}{' '}
                       <Text
                         style={[
                           styles.previewRelationText,
@@ -407,9 +386,9 @@ export default function GroupDetailScreen() {
                           isRed && { color: Color.negative },
                         ]}
                       >
-                        {relationLabel}
+                        ({relationLabel})
                       </Text>
-                    </View>
+                    </Text>
 
                     <Text
                       style={[
@@ -423,31 +402,79 @@ export default function GroupDetailScreen() {
                   </View>
                 );
               })}
+
+              {/* More Button -> GroupBalancesScreen */}
+              <TouchableOpacity
+                style={styles.viewAllBtn}
+                activeOpacity={0.7}
+                onPress={() =>
+                  router.push({
+                    pathname: '/GroupBalancesScreen' as any,
+                    params: { groupId: id },
+                  })
+                }
+              >
+                <Text style={styles.viewAllText}>More</Text>
+                <Ionicons name="arrow-forward" size={16} color={Color.primary} />
+              </TouchableOpacity>
             </View>
-          )}
+          </>
+        ) : (
+          <View style={{ flexDirection: 'row', gap: 10, marginVertical: 14 }}>
+            <TouchableOpacity
+              style={{
+                flex: 1,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: Color.primary,
+                paddingVertical: 12,
+                borderRadius: 10,
+                gap: 6,
+              }}
+              onPress={() =>
+                router.push({
+                  pathname: '/AddExpense',
+                  params: { groupId: id },
+                })
+              }
+            >
+              <Ionicons name="add-circle-outline" size={18} color={Color.white} />
+              <Text style={{ color: Color.white, fontWeight: '700', fontSize: 14 }}>
+                Add Expense
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={{
+                flex: 1,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: '#E6F7F3',
+                borderWidth: 1,
+                borderColor: Color.primary,
+                paddingVertical: 12,
+                borderRadius: 10,
+                gap: 6,
+              }}
+              onPress={() =>
+                router.push({
+                  pathname: '/AddGroupMembers',
+                  params: { groupId: id, groupName: group?.name || '' },
+                })
+              }
+            >
+              <Ionicons name="person-add-outline" size={18} color={Color.primary} />
+              <Text style={{ color: Color.primary, fontWeight: '700', fontSize: 14 }}>
+                Add Member
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
-          {/* View All Balances Option */}
-          <TouchableOpacity
-            style={styles.viewAllBtn}
-            activeOpacity={0.7}
-            onPress={() =>
-              router.push({
-                pathname: '/GroupBalancesScreen' as any,
-                params: { groupId: id },
-              })
-            }
-          >
-            <Text style={styles.viewAllText}>View all balances</Text>
-            <Ionicons name="arrow-forward" size={16} color={Color.primary} />
-          </TouchableOpacity>
-        </View>
-
-        {/* Section 4: Expenses Header */}
+        {/* Section 4: Expenses Header (without expense count) */}
         <View style={styles.expensesHeaderRow}>
           <Text style={styles.sectionTitle}>Expenses</Text>
-          <Text style={styles.expensesCountText}>
-            {allExpenses.length} {allExpenses.length === 1 ? 'expense' : 'expenses'}
-          </Text>
         </View>
       </View>
     );
@@ -455,12 +482,7 @@ export default function GroupDetailScreen() {
 
   const renderListEmpty = () => {
     if (expensesLoading) {
-      return (
-        <View style={styles.centerLoading}>
-          <ActivityIndicator size="large" color={Color.primary} />
-          <Text style={styles.emptySubtitle}>Loading group expenses...</Text>
-        </View>
-      );
+      return <GroupExpensesSkeleton count={5} />;
     }
     return (
       <View style={styles.emptyContainer}>
@@ -478,9 +500,8 @@ export default function GroupDetailScreen() {
   const renderListFooter = () => {
     if (!isFetchingNextPage) return <View style={{ height: 100 }} />;
     return (
-      <View style={styles.paginationFooter}>
-        <ActivityIndicator size="small" color={Color.primary} />
-        <Text style={styles.paginationText}>Loading more expenses...</Text>
+      <View style={{ paddingTop: 4, paddingBottom: 80 }}>
+        <GroupExpensesSkeleton count={2} />
       </View>
     );
   };
@@ -498,6 +519,21 @@ export default function GroupDetailScreen() {
           <Ionicons name="arrow-back" size={24} color={Color.text} />
         </TouchableOpacity>
 
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={() =>
+              router.push({
+                pathname: '/AddGroupMembers',
+                params: { groupId: id, groupName: group?.name || '' },
+              })
+            }
+            activeOpacity={0.7}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <Ionicons name="person-add-outline" size={22} color={Color.primary} />
+          </TouchableOpacity>
+
         <TouchableOpacity
           style={styles.backButton}
           onPress={() => setMenuVisible(true)}
@@ -506,6 +542,7 @@ export default function GroupDetailScreen() {
         >
           <Ionicons name="ellipsis-vertical" size={22} color={Color.text} />
         </TouchableOpacity>
+        </View>
       </View>
 
       {/* Main Single Scrollable FlatList */}

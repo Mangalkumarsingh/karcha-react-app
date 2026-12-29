@@ -1,19 +1,29 @@
+import { FriendsListSkeleton } from '@/components/ShimmerSkeleton';
 import { Color } from '@/src/constants/color';
+import { getShortDisplayName } from '@/src/utils/displayName';
+import { QR_CONSTANTS } from '@/src/constants/qr';
+import { useAuth } from '@/src/context/AuthContext';
+import { FeedbackUtils } from '@/src/utils/feedback';
+import { QrUtils } from '@/src/utils/qrUtils';
 import {
+  useAddFriendByQr,
   useFriends,
   useMyGroups,
   useRequestGroupMemberOtp,
   useVerifyAndAddGroupMember,
 } from '@/src/hooks/useSplitwise';
 import { Ionicons } from '@expo/vector-icons';
+import { CameraView, useCameraPermissions } from 'expo-camera';
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   RefreshControl,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -32,8 +42,14 @@ export default function FriendsScreen() {
   } = useFriends();
   const { data: groups = [] } = useMyGroups();
 
+  const { user } = useAuth();
   const requestOtpMutation = useRequestGroupMemberOtp();
   const verifyAndAddMutation = useVerifyAndAddGroupMember();
+  const addFriendByQrMutation = useAddFriendByQr();
+
+  const [permission, requestPermission] = useCameraPermissions();
+  const [scannerVisible, setScannerVisible] = useState(false);
+  const [scanned, setScanned] = useState(false);
 
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
@@ -49,11 +65,55 @@ export default function FriendsScreen() {
     return () => clearInterval(interval);
   }, [resendTimer]);
 
-  const showToast = (msg: string) => {
-    if (Platform.OS === 'android') {
-      ToastAndroid.show(msg, ToastAndroid.SHORT);
-    } else {
-      Alert.alert('Success', msg);
+  const showToast = (msg: string) => FeedbackUtils.showToast(msg);
+
+  const handleOpenScanner = async () => {
+    if (!permission?.granted) {
+      const res = await requestPermission();
+      if (!res.granted) {
+        Alert.alert(
+          'Camera Permission Required',
+          'Please allow camera access in settings to scan your friend’s QR code.'
+        );
+        return;
+      }
+    }
+    setScanned(false);
+    setScannerVisible(true);
+  };
+
+  const handleBarcodeScanned = async ({ data }: { data: string }) => {
+    if (scanned || addFriendByQrMutation.isPending) return;
+    setScanned(true);
+
+    const friendUserId = QrUtils.parseFriendQrUserId(data);
+
+    if (!friendUserId) {
+      Alert.alert('Invalid QR Code', 'This QR code is not a valid Kharcha friend code.', [
+        { text: 'Scan Again', onPress: () => setScanned(false) },
+        { text: 'Close', style: 'cancel', onPress: () => setScannerVisible(false) },
+      ]);
+      return;
+    }
+
+    if (user?.id && friendUserId === user.id) {
+      Alert.alert('Notice', 'You cannot add yourself as a friend.', [
+        { text: 'OK', onPress: () => setScannerVisible(false) },
+      ]);
+      return;
+    }
+
+    try {
+      const res = await addFriendByQrMutation.mutateAsync(friendUserId);
+      setScannerVisible(false);
+      showToast(res?.message || 'Friend added via QR!');
+    } catch (err: any) {
+      const msg =
+        err?.response?.data?.message || 'Could not add friend from QR code. Please try again.';
+      Alert.alert('Error', msg, [
+        { text: 'Scan Again', onPress: () => setScanned(false) },
+        { text: 'Close', style: 'cancel', onPress: () => setScannerVisible(false) },
+      ]);
     }
   };
 
@@ -164,11 +224,21 @@ export default function FriendsScreen() {
             />
           }
         >
-          {/* Top Section: Add New Friend via Email Verification */}
+          {/* Top Section: Add New Friend via Email Verification or QR Scan */}
           <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Add New Friend</Text>
+            <View style={styles.cardHeaderRow}>
+              <Text style={styles.sectionTitle}>Add New Friend</Text>
+              <TouchableOpacity
+                style={styles.scanQrPillBtn}
+                onPress={handleOpenScanner}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="qr-code-outline" size={16} color={Color.white} />
+                <Text style={styles.scanQrPillText}>Scan QR</Text>
+              </TouchableOpacity>
+            </View>
             <Text style={styles.sectionSubtitle}>
-              Verify a new friend via email OTP to add them to your friends list.
+              Verify a friend via email OTP or scan their Kharcha QR code to connect instantly.
             </Text>
 
             <Text style={styles.label}>Email Address *</Text>
@@ -187,15 +257,6 @@ export default function FriendsScreen() {
                   setOtp('');
                 }
               }}
-            />
-
-            <Text style={styles.label}>Name (Optional)</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="e.g. Rahul"
-              placeholderTextColor={Color.textMuted}
-              value={name}
-              onChangeText={setName}
             />
 
             {!otpSent ? (
@@ -265,10 +326,11 @@ export default function FriendsScreen() {
           <View style={styles.card}>
             <View style={styles.sectionHeaderRow}>
               <Text style={styles.sectionTitle}>Existing Friends</Text>
-              {loadingFriends && <ActivityIndicator size="small" color={Color.primary} />}
             </View>
 
-            {!loadingFriends && friends.length === 0 ? (
+            {loadingFriends ? (
+              <FriendsListSkeleton count={4} />
+            ) : friends.length === 0 ? (
               <View style={styles.emptyFriends}>
                 <Ionicons name="people-outline" size={32} color={Color.textMuted} />
                 <Text style={styles.emptyFriendsText}>
@@ -280,12 +342,12 @@ export default function FriendsScreen() {
                 <View key={friend.id} style={styles.friendRow}>
                   <View style={styles.friendAvatar}>
                     <Text style={styles.friendAvatarText}>
-                      {(friend.name || friend.email || '?').charAt(0).toUpperCase()}
+                      {getShortDisplayName(friend.name, friend.email).charAt(0).toUpperCase()}
                     </Text>
                   </View>
                   <View style={styles.friendInfo}>
                     <Text style={styles.friendName} numberOfLines={1}>
-                      {friend.name || 'Friend'}
+                      {getShortDisplayName(friend.name, friend.email)}
                     </Text>
                     {!!friend.email && (
                       <Text style={styles.friendEmail} numberOfLines={1}>
@@ -303,6 +365,43 @@ export default function FriendsScreen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* QR Scanner Modal */}
+      <Modal
+        visible={scannerVisible}
+        animationType="slide"
+        onRequestClose={() => setScannerVisible(false)}
+      >
+        <SafeAreaView style={styles.scannerContainer}>
+          <View style={styles.scannerHeader}>
+            <Text style={styles.scannerTitle}>Scan Friend QR</Text>
+            <TouchableOpacity
+              onPress={() => setScannerVisible(false)}
+              style={styles.scannerCloseBtn}
+            >
+              <Ionicons name="close" size={26} color={Color.white} />
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.cameraWrapper}>
+            <CameraView
+              style={StyleSheet.absoluteFillObject}
+              facing="back"
+              barcodeScannerSettings={{ barcodeTypes: [...QR_CONSTANTS.BARCODE_TYPES] }}
+              onBarcodeScanned={scanned ? undefined : handleBarcodeScanned}
+            />
+            <View style={styles.scannerOverlay}>
+              <View style={styles.scannerFrame} />
+              <Text style={styles.scannerHint}>
+                Point your camera at your friend’s Kharcha QR code
+              </Text>
+              {addFriendByQrMutation.isPending && (
+                <ActivityIndicator size="large" color={Color.white} style={{ marginTop: 16 }} />
+              )}
+            </View>
+          </View>
+        </SafeAreaView>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -485,5 +584,70 @@ const styles = StyleSheet.create({
     color: Color.primary,
     fontWeight: '600',
     fontSize: 14,
+  },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  scanQrPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: Color.primary,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 20,
+  },
+  scanQrPillText: {
+    color: Color.white,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  scannerContainer: {
+    flex: 1,
+    backgroundColor: '#000',
+  },
+  scannerHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+  },
+  scannerTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Color.white,
+  },
+  scannerCloseBtn: {
+    padding: 4,
+  },
+  cameraWrapper: {
+    flex: 1,
+    position: 'relative',
+  },
+  scannerOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0,0,0,0.35)',
+  },
+  scannerFrame: {
+    width: 240,
+    height: 240,
+    borderRadius: 24,
+    borderWidth: 3,
+    borderColor: Color.primary,
+    backgroundColor: 'transparent',
+  },
+  scannerHint: {
+    color: Color.white,
+    fontSize: 14,
+    fontWeight: '600',
+    marginTop: 20,
+    textAlign: 'center',
+    paddingHorizontal: 32,
   },
 });

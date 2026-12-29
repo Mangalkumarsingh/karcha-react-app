@@ -1,4 +1,6 @@
+import { ExpenseDetailSkeleton } from '@/components/ShimmerSkeleton';
 import { Color } from '@/src/constants/color';
+import { getShortDisplayName } from '@/src/utils/displayName';
 import { useAuth } from '@/src/context/AuthContext';
 import {
   useDeleteExpense,
@@ -8,7 +10,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React from 'react';
 import {
-  ActivityIndicator,
   Alert,
   ScrollView,
   StyleSheet,
@@ -54,8 +55,8 @@ export default function ExpenseDetailScreen() {
 
   if (isLoading) {
     return (
-      <SafeAreaView style={styles.centerContainer}>
-        <ActivityIndicator size="large" color={Color.primary} />
+      <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+        <ExpenseDetailSkeleton />
       </SafeAreaView>
     );
   }
@@ -92,34 +93,20 @@ export default function ExpenseDetailScreen() {
           <Text style={styles.date}>
             Added on {expense?.createdAt ? new Date(expense.createdAt).toDateString() : 'Recent'}
           </Text>
+          <Text style={[styles.date, { marginTop: 4, fontWeight: '600', color: Color.primary }]}>
+            Paid by{' '}
+            {expense?.paidBy?.id === user?.id
+              ? 'You'
+              : getShortDisplayName(expense?.paidBy?.name, (expense?.paidBy as any)?.email)}{' '}
+            • ₹{(expense?.amount || 0).toFixed(2)}
+          </Text>
           {expense?.description ? (
             <Text style={styles.notes}>"{expense.description}"</Text>
           ) : null}
         </View>
 
-        {/* Payer Card */}
+        {/* Split Details */}
         <View style={styles.card}>
-          <Text style={styles.cardHeader}>Payer</Text>
-          <View style={styles.personRow}>
-            <View style={styles.personAvatar}>
-              <Ionicons name="person" size={20} color={Color.primary} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.personName}>
-                {expense?.paidBy?.name || 'Group Member'}
-              </Text>
-              <Text style={styles.personSub}>Paid full amount</Text>
-            </View>
-            <Text style={styles.paidAmount}>₹{(expense?.amount || 0).toFixed(2)}</Text>
-          </View>
-        </View>
-
-        {/* Split Details Breakdown */}
-        <View style={styles.card}>
-          <Text style={styles.cardHeader}>
-            Split Breakdown ({expense?.participantCount || 1} people)
-          </Text>
-
           {expense?.splits && expense.splits.length > 0 ? (
             expense.splits.map((split) => (
               <View key={split.userId} style={styles.splitRow}>
@@ -127,8 +114,9 @@ export default function ExpenseDetailScreen() {
                   <View style={styles.miniAvatar}>
                     <Ionicons name="person-outline" size={16} color={Color.textSecondary} />
                   </View>
-                  <Text style={styles.splitName}>
-                    {split.userName} {split.userId === user?.id ? '(You)' : ''}
+                  <Text style={styles.splitName} numberOfLines={1}>
+                    {getShortDisplayName(split.userName, (split as any).email)}{' '}
+                    {split.userId === user?.id ? '(You)' : ''}
                   </Text>
                 </View>
                 <Text style={styles.splitShare}>

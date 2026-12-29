@@ -4,7 +4,10 @@ import {
   useRequestGroupMemberOtp,
   useVerifyAndAddGroupMember,
 } from '@/src/hooks/useSplitwise';
+import { FriendsListSkeleton } from '@/components/ShimmerSkeleton';
 import { Color } from '@/src/constants/color';
+import QRCode from 'react-native-qrcode-svg';
+import { getShortDisplayName } from '@/src/utils/displayName';
 import { FriendItem } from '@/src/types/splitwise';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -15,6 +18,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -215,15 +219,6 @@ export default function AddGroupMembersScreen() {
               }}
             />
 
-            <Text style={styles.label}>Name (Optional)</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="e.g. Rahul"
-              placeholderTextColor={Color.textMuted}
-              value={name}
-              onChangeText={setName}
-            />
-
             {!otpSent ? (
               <TouchableOpacity
                 style={[
@@ -287,6 +282,49 @@ export default function AddGroupMembersScreen() {
             )}
           </View>
 
+          {/* Shareable Invite Link & Group QR Code */}
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle}>Invite via Link or QR</Text>
+            <Text style={styles.sectionSubtitle}>
+              Share this link or let friends scan the QR code to join {groupName || 'this group'}
+            </Text>
+            <View style={{ alignItems: 'center', marginVertical: 14 }}>
+              <QRCode
+                value={`https://kharcha.app/join?groupId=${groupId}&groupName=${encodeURIComponent(groupName || 'Group')}`}
+                size={170}
+              />
+            </View>
+            <TouchableOpacity
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: '#E6F7F3',
+                borderWidth: 1,
+                borderColor: Color.primary,
+                borderRadius: 12,
+                paddingVertical: 12,
+                marginTop: 6,
+                gap: 8,
+              }}
+              activeOpacity={0.75}
+              onPress={async () => {
+                const inviteUrl = `https://kharcha.app/join?groupId=${groupId}&groupName=${encodeURIComponent(groupName || 'Group')}`;
+                try {
+                  await Share.share({
+                    message: inviteUrl,
+                    url: inviteUrl,
+                  });
+                } catch {}
+              }}
+            >
+              <Ionicons name="link-outline" size={18} color={Color.primary} />
+              <Text style={{ color: Color.primary, fontWeight: '700', fontSize: 15 }}>
+                Share Group Invite Link
+              </Text>
+            </TouchableOpacity>
+          </View>
+
           {/* Section 2: Existing Verified Friends */}
           <View style={styles.card}>
             <View style={styles.friendsHeaderRow}>
@@ -296,10 +334,11 @@ export default function AddGroupMembersScreen() {
                   Add existing friends directly without OTP
                 </Text>
               </View>
-              {loadingFriends && <ActivityIndicator size="small" color={Color.primary} />}
             </View>
 
-            {!loadingFriends && friends.length === 0 ? (
+            {loadingFriends ? (
+              <FriendsListSkeleton count={4} />
+            ) : friends.length === 0 ? (
               <View style={styles.emptyFriends}>
                 <Ionicons name="people-outline" size={32} color={Color.textMuted} />
                 <Text style={styles.emptyFriendsText}>
@@ -314,12 +353,12 @@ export default function AddGroupMembersScreen() {
                   <View key={friend.id} style={styles.friendRow}>
                     <View style={styles.friendAvatar}>
                       <Text style={styles.friendAvatarText}>
-                        {(friend.name || friend.email || '?').charAt(0).toUpperCase()}
+                        {getShortDisplayName(friend.name, friend.email).charAt(0).toUpperCase()}
                       </Text>
                     </View>
                     <View style={styles.friendInfo}>
                       <Text style={styles.friendName} numberOfLines={1}>
-                        {friend.name || 'Friend'}
+                        {getShortDisplayName(friend.name, friend.email)}
                       </Text>
                       {!!friend.email && (
                         <Text style={styles.friendEmail} numberOfLines={1}>

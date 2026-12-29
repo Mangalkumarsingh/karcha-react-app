@@ -238,6 +238,19 @@ export const useAddFriendToGroup = () => {
   });
 };
 
+export const useAddFriendByQr = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (friendUserId: string) => {
+      const res = await splitwiseApi.addFriendByQr(friendUserId);
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['friends'] });
+    },
+  });
+};
+
 export const useGroupExpenseActivity = (groupId: string, days: number = 7) => {
   return useQuery({
     queryKey: ['groupExpenseActivity', groupId, days],

@@ -1,9 +1,10 @@
+import { SplashFooterSkeleton } from '@/components/ShimmerSkeleton';
 import { Color } from '@/src/constants/color';
 import { useAuth } from '@/src/context/AuthContext';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useEffect } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function SplashScreen() {
@@ -35,8 +36,7 @@ export default function SplashScreen() {
       </View>
 
       <View style={styles.footer}>
-        <ActivityIndicator size="small" color={Color.primary} />
-        <Text style={styles.loadingText}>Loading your expenses...</Text>
+        <SplashFooterSkeleton />
       </View>
     </SafeAreaView>
   );

@@ -2,6 +2,7 @@ import { splitwiseApi } from '@/src/api/splitwiseService';
 import { Color } from '@/src/constants/color';
 import { useAuth } from '@/src/context/AuthContext';
 import { Ionicons } from '@expo/vector-icons';
+import * as AuthSession from 'expo-auth-session';
 import * as Google from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
 import { useRouter } from 'expo-router';
@@ -24,6 +25,7 @@ import {
 WebBrowser.maybeCompleteAuthSession();
 
 const GOOGLE_WEB_CLIENT_ID = '928393260134-efn2172cgtu1tc3i7lb58p7p44qng2j6.apps.googleusercontent.com';
+const GOOGLE_ANDROID_CLIENT_ID = '928393260134-fr99g7rfvro2jo9fgm1ov9jjqf56mm19.apps.googleusercontent.com';
 
 export default function LoginScreen() {
   const [email, setEmail] = useState('');
@@ -36,21 +38,56 @@ export default function LoginScreen() {
 
   // Setup Google Sign-In with expo-auth-session
   const [request, response, promptAsync] = Google.useIdTokenAuthRequest({
-    clientId: GOOGLE_WEB_CLIENT_ID,
+    androidClientId: GOOGLE_ANDROID_CLIENT_ID,
     webClientId: GOOGLE_WEB_CLIENT_ID,
   });
 
   // Handle Google OAuth Response
   useEffect(() => {
-    if (response?.type === 'success') {
-      const idToken = response.params?.id_token;
+    if (!response) return;
+
+    console.log('[GoogleAuth] OAuth response:', {
+      type: response.type,
+      platform: Platform.OS,
+      redirectUri: request?.redirectUri,
+      configuredWebClientId: GOOGLE_WEB_CLIENT_ID,
+      configuredAndroidClientId: GOOGLE_ANDROID_CLIENT_ID,
+    });
+
+    if (response.type === 'success') {
+      const idToken = response.params?.id_token || response.authentication?.idToken;
       if (idToken) {
         handleGoogleLoginWithToken(idToken);
       } else {
+        console.error('[GoogleAuth] Key/Config Mismatch: No id_token in response.params or response.authentication.', {
+          params: response.params,
+          authentication: response.authentication,
+          hint: 'Ensure webClientId is set and response_type=id_token is enabled for this client.',
+        });
         Alert.alert('Google Sign-In', 'No ID token received from Google. Please try again.');
       }
-    } else if (response?.type === 'error') {
-      Alert.alert('Google Sign-In Error', response.error?.message || 'Google authentication failed.');
+    } else if (response.type === 'error') {
+      const errorCode = response.error?.code || response.params?.error || 'unknown';
+      const errorDesc = response.error?.message || response.params?.error_description || 'Google authentication failed.';
+      console.error('[GoogleAuth] OAuth Error:', {
+        errorCode,
+        errorDesc,
+        params: response.params,
+        configuredWebClientId: GOOGLE_WEB_CLIENT_ID,
+        configuredAndroidClientId: GOOGLE_ANDROID_CLIENT_ID,
+        redirectUri: request?.redirectUri,
+        mismatchHint:
+          errorCode === 'redirect_uri_mismatch'
+            ? 'Redirect URI mismatch: check Google Cloud Console Authorized redirect URIs.'
+            : errorCode === 'invalid_client' || errorCode === 'unauthorized_client'
+              ? `Client ID mismatch on ${Platform.OS}: verify ${Platform.OS === 'android' ? 'GOOGLE_ANDROID_CLIENT_ID & SHA-1' : 'GOOGLE_WEB_CLIENT_ID'}.`
+              : 'Check Google Cloud Console OAuth client IDs and SHA-1 fingerprint.',
+      });
+      Alert.alert('Google Sign-In Error', errorDesc);
+    } else {
+      console.warn('[GoogleAuth] OAuth did not succeed:', {
+        type: response.type,
+      });
     }
   }, [response]);
 
@@ -60,10 +97,40 @@ export default function LoginScreen() {
       await loginWithGoogle(idToken);
       router.replace('/(tabs)/Home');
     } catch (err: any) {
+      let tokenAudience: string | undefined;
+      let tokenAzp: string | undefined;
+      try {
+        const payloadBase64 = idToken.split('.')[1]?.replace(/-/g, '+').replace(/_/g, '/');
+        if (payloadBase64) {
+          const decoded = JSON.parse(atob(payloadBase64));
+          tokenAudience = decoded?.aud;
+          tokenAzp = decoded?.azp;
+        }
+      } catch {
+        // Ignore JWT decode errors
+      }
+
       const errorMsg =
         err.response?.data?.message ||
         err.message ||
         'Failed to authenticate with Google.';
+
+      console.error('[GoogleAuth] Backend verification failed:', {
+        status: err.response?.status,
+        backendMessage: err.response?.data?.message || err.message,
+        backendData: err.response?.data,
+        tokenAud: tokenAudience,
+        tokenAzp: tokenAzp,
+        configuredWebClientId: GOOGLE_WEB_CLIENT_ID,
+        configuredAndroidClientId: GOOGLE_ANDROID_CLIENT_ID,
+        audMatchesWebClientId: tokenAudience === GOOGLE_WEB_CLIENT_ID,
+        azpMatchesAndroidClientId: tokenAzp === GOOGLE_ANDROID_CLIENT_ID,
+        mismatchHint:
+          tokenAudience && tokenAudience !== GOOGLE_WEB_CLIENT_ID
+            ? `Key mismatch: id_token "aud" (${tokenAudience}) does not match GOOGLE_WEB_CLIENT_ID (${GOOGLE_WEB_CLIENT_ID}).`
+            : 'If aud matches GOOGLE_WEB_CLIENT_ID, check if the backend expects a different Google Client ID.',
+      });
+
       Alert.alert('Google Sign-In Failed', errorMsg);
     } finally {
       setGoogleLoading(false);
@@ -126,15 +193,51 @@ export default function LoginScreen() {
 
   const handleGoogleButtonPress = async () => {
     if (googleLoading) return;
+    console.log('[GoogleAuth] Initiating Google Sign-In:', {
+      platform: Platform.OS,
+      requestReady: Boolean(request),
+      clientIdUsed: request?.clientId,
+      redirectUri: request?.redirectUri,
+      configuredWebClientId: GOOGLE_WEB_CLIENT_ID,
+      configuredAndroidClientId: GOOGLE_ANDROID_CLIENT_ID,
+    });
     try {
       setGoogleLoading(true);
-      if (request) {
-        await promptAsync();
-      } else {
-        // Fallback promptAsync call if request isn't initialized yet
-        await promptAsync();
+      const result = await promptAsync();
+      console.log('[GoogleAuth] promptAsync result:', result);
+
+      if (result.type === 'success') {
+        let idToken = result.params?.id_token || result.authentication?.idToken;
+
+        if (!idToken && result.params?.code && request) {
+          console.log('[GoogleAuth] Exchanging authorization code for id_token...');
+          const tokenResponse = await AuthSession.exchangeCodeAsync(
+            {
+              clientId: request.clientId,
+              redirectUri: request.redirectUri,
+              code: result.params.code,
+              extraParams: request.codeVerifier
+                ? { code_verifier: request.codeVerifier }
+                : undefined,
+            },
+            Google.discovery
+          );
+          idToken = tokenResponse.idToken ?? undefined;
+          console.log('[GoogleAuth] Code exchange result:', {
+            hasIdToken: Boolean(idToken),
+            hasAccessToken: Boolean(tokenResponse.accessToken),
+          });
+        }
+
+        if (idToken) {
+          await handleGoogleLoginWithToken(idToken);
+        } else {
+          console.error('[GoogleAuth] No id_token after OAuth & code exchange.');
+          Alert.alert('Google Sign-In', 'No ID token received from Google. Please try again.');
+        }
       }
     } catch (e: any) {
+      console.error('[GoogleAuth] promptAsync error:', e?.message || e);
       Alert.alert('Google Sign-In', e.message || 'Unable to open Google sign-in window.');
     } finally {
       setGoogleLoading(false);
