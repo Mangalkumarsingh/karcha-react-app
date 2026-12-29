@@ -1,15 +1,15 @@
 import { AddExpenseSkeleton } from '@/components/ShimmerSkeleton';
 import { Color } from '@/src/constants/color';
 import { useAuth } from '@/src/context/AuthContext';
-import { getShortDisplayName } from '@/src/utils/displayName';
 import {
   useAddExpense,
   useGroupMembers,
   useMyGroups,
 } from '@/src/hooks/useSplitwise';
+import { getShortDisplayName } from '@/src/utils/displayName';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -235,7 +235,7 @@ export default function AddExpenseScreen() {
         currency: 'INR',
         paidByUserId: paidByUserId || user?.id || '',
         splitType: splitMode === 'SHARES' ? 'EXACT' : splitMode,
-        participantIds: selectedParticipants,
+        participantIds: splitMode === 'EQUAL' ? selectedParticipants : splits.map((s) => s.userId),
         splits: cleanSplits,
       } as any);
 
@@ -438,7 +438,7 @@ export default function AddExpenseScreen() {
           </View>
 
           {/* Large Save Button */}
-          <TouchableOpacity
+          {/* <TouchableOpacity
             style={styles.bottomSaveBtn}
             onPress={handleSave}
             disabled={addExpenseMutation.isPending}
@@ -447,9 +447,9 @@ export default function AddExpenseScreen() {
             {addExpenseMutation.isPending ? (
               <ActivityIndicator color={Color.white} />
             ) : (
-              <Text style={styles.bottomSaveBtnText}>Save Expense</Text>
+              // <Text style={styles.bottomSaveBtnText}>Save Expense</Text>
             )}
-          </TouchableOpacity>
+          </TouchableOpacity> */}
         </ScrollView>
         )}
       </KeyboardAvoidingView>

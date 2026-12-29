@@ -1,4 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useAuth } from '../context/AuthContext';
 import { splitwiseApi } from '../api/splitwiseService';
 import {
   CreateExpensePayload,
@@ -39,8 +40,10 @@ export const queryKeys = {
 
 // --- User Profile Hooks ---
 export const useMyProfile = () => {
+  const { isAuthenticated } = useAuth();
   return useQuery({
     queryKey: queryKeys.profile,
+    enabled: isAuthenticated,
     queryFn: async () => {
       try {
         const res = await splitwiseApi.getMyProfile();
@@ -76,8 +79,10 @@ export const useUpdateProfile = () => {
 };
 
 export const useMyInvitations = () => {
+  const { isAuthenticated } = useAuth();
   return useQuery({
     queryKey: queryKeys.invitations,
+    enabled: isAuthenticated,
     queryFn: async () => {
       try {
         const res = await splitwiseApi.getMyInvitations();
@@ -127,8 +132,10 @@ export const useRejectInvitation = () => {
 
 // --- Groups Hooks ---
 export const useMyGroups = () => {
+  const { isAuthenticated } = useAuth();
   return useQuery({
     queryKey: queryKeys.groups,
+    enabled: isAuthenticated,
     queryFn: async () => {
       const res = await splitwiseApi.getMyGroups();
       return res.data ?? [];
@@ -168,8 +175,10 @@ export const useCreateGroup = () => {
 };
 
 export const useFriends = () => {
+  const { isAuthenticated } = useAuth();
   return useQuery({
     queryKey: ['friends'],
+    enabled: isAuthenticated,
     queryFn: async () => {
       const res = await splitwiseApi.getFriends();
       return res.data?.friends || [];
@@ -486,8 +495,10 @@ export const useExpenseDetails = (groupId?: string, expenseId?: string) => {
 };
 
 export const useAllExpenses = () => {
+  const { isAuthenticated } = useAuth();
   return useQuery({
     queryKey: queryKeys.allExpenses,
+    enabled: isAuthenticated,
     queryFn: async () => {
       // 1. Fetch user groups first
       let groups: GroupItem[] = [];

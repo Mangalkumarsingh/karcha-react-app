@@ -1,19 +1,23 @@
 import { ExpenseDetailSkeleton } from '@/components/ShimmerSkeleton';
 import { Color } from '@/src/constants/color';
-import { getShortDisplayName } from '@/src/utils/displayName';
 import { useAuth } from '@/src/context/AuthContext';
 import {
   useDeleteExpense,
   useExpenseDetails,
+  useUpdateExpense,
 } from '@/src/hooks/useSplitwise';
+import { getShortDisplayName } from '@/src/utils/displayName';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React from 'react';
+import { useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -26,6 +30,39 @@ export default function ExpenseDetailScreen() {
 
   const { data: expense, isLoading } = useExpenseDetails(groupId, id);
   const deleteExpenseMutation = useDeleteExpense(groupId || '');
+  const updateExpenseMutation = useUpdateExpense(groupId || '', id || '');
+
+  const [editModalVisible, setEditModalVisible] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editAmount, setEditAmount] = useState('');
+
+  const openEditModal = () => {
+    setEditTitle(expense?.title || '');
+    setEditAmount(expense?.amount ? String(expense.amount) : '');
+    setEditModalVisible(true);
+  };
+
+  const handleSaveEdit = async () => {
+    const trimmedTitle = editTitle.trim();
+    const parsedAmount = parseFloat(editAmount);
+    if (!trimmedTitle) {
+      Alert.alert('Invalid Name', 'Please enter an expense name.');
+      return;
+    }
+    if (isNaN(parsedAmount) || parsedAmount <= 0) {
+      Alert.alert('Invalid Amount', 'Please enter a valid amount greater than 0.');
+      return;
+    }
+    try {
+      await updateExpenseMutation.mutateAsync({
+        title: trimmedTitle,
+        amount: parsedAmount,
+      });
+      setEditModalVisible(false);
+    } catch (err: any) {
+      Alert.alert('Error', err?.response?.data?.message || 'Failed to update expense.');
+    }
+  };
 
   const handleDelete = () => {
     Alert.alert(
@@ -73,13 +110,22 @@ export default function ExpenseDetailScreen() {
           <Ionicons name="arrow-back" size={24} color={Color.text} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Expense Details</Text>
-        <TouchableOpacity
-          style={styles.deleteBtn}
-          onPress={handleDelete}
-          activeOpacity={0.7}
-        >
-          <Ionicons name="trash-outline" size={22} color={Color.negative} />
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <TouchableOpacity
+            style={styles.deleteBtn}
+            onPress={openEditModal}
+            activeOpacity={0.7}
+          >
+            <Ionicons name="create-outline" size={22} color={Color.primary} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.deleteBtn}
+            onPress={handleDelete}
+            activeOpacity={0.7}
+          >
+            <Ionicons name="trash-outline" size={22} color={Color.negative} />
+          </TouchableOpacity>
+        </View>
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
@@ -111,9 +157,6 @@ export default function ExpenseDetailScreen() {
             expense.splits.map((split) => (
               <View key={split.userId} style={styles.splitRow}>
                 <View style={styles.splitLeft}>
-                  <View style={styles.miniAvatar}>
-                    <Ionicons name="person-outline" size={16} color={Color.textSecondary} />
-                  </View>
                   <Text style={styles.splitName} numberOfLines={1}>
                     {getShortDisplayName(split.userName, (split as any).email)}{' '}
                     {split.userId === user?.id ? '(You)' : ''}
@@ -140,15 +183,65 @@ export default function ExpenseDetailScreen() {
         </View>
 
         {/* Delete button banner */}
-        <TouchableOpacity
+        {/* <TouchableOpacity
           style={styles.deleteBottomBtn}
           onPress={handleDelete}
           activeOpacity={0.8}
         >
           <Ionicons name="trash-outline" size={18} color={Color.negative} />
           <Text style={styles.deleteBottomBtnText}>Delete this expense</Text>
-        </TouchableOpacity>
+        </TouchableOpacity> */}
       </ScrollView>
+
+      <Modal
+        visible={editModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setEditModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Edit Expense</Text>
+            <Text style={styles.modalLabel}>Expense Name</Text>
+            <TextInput
+              style={styles.modalInput}
+              value={editTitle}
+              onChangeText={setEditTitle}
+              placeholder="Enter expense name"
+              placeholderTextColor={Color.textMuted}
+            />
+            <Text style={styles.modalLabel}>Amount (₹)</Text>
+            <TextInput
+              style={styles.modalInput}
+              value={editAmount}
+              onChangeText={setEditAmount}
+              placeholder="0.00"
+              placeholderTextColor={Color.textMuted}
+              keyboardType="decimal-pad"
+            />
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => setEditModalVisible(false)}
+                disabled={updateExpenseMutation.isPending}
+              >
+                <Text style={styles.modalCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.modalSaveBtn}
+                onPress={handleSaveEdit}
+                disabled={updateExpenseMutation.isPending}
+              >
+                {updateExpenseMutation.isPending ? (
+                  <ActivityIndicator size="small" color={Color.white} />
+                ) : (
+                  <Text style={styles.modalSaveText}>Save</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -184,6 +277,71 @@ const styles = StyleSheet.create({
   },
   deleteBtn: {
     padding: 4,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    width: '100%',
+    backgroundColor: Color.white,
+    borderRadius: 16,
+    padding: 20,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: Color.text,
+    marginBottom: 16,
+  },
+  modalLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Color.textSecondary,
+    marginBottom: 6,
+  },
+  modalInput: {
+    borderWidth: 1,
+    borderColor: Color.border,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 15,
+    color: Color.text,
+    marginBottom: 14,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+    marginTop: 6,
+  },
+  modalCancelBtn: {
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    backgroundColor: Color.background,
+  },
+  modalCancelText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Color.textSecondary,
+  },
+  modalSaveBtn: {
+    paddingVertical: 10,
+    paddingHorizontal: 20,
+    borderRadius: 10,
+    backgroundColor: Color.primary,
+    minWidth: 72,
+    alignItems: 'center',
+  },
+  modalSaveText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Color.white,
   },
   content: {
     padding: 20,

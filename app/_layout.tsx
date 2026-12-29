@@ -1,6 +1,7 @@
 import { AuthProvider } from '@/src/context/AuthContext';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
+import * as Notifications from 'expo-notifications';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect } from 'react';
@@ -19,9 +20,25 @@ const queryClient = new QueryClient({
 });
 
 export default function RootLayout() {
+  const router = useRouter();
+
   useEffect(() => {
     ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
+      const groupId = response.notification.request.content.data?.groupId;
+      if (groupId) {
+        router.push({
+          pathname: '/GroupDetail',
+          params: { groupId: String(groupId) },
+        });
+      }
+    });
+
+    return () => subscription.remove();
+  }, [router]);
 
   return (
     <QueryClientProvider client={queryClient}>

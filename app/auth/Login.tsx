@@ -5,11 +5,12 @@ import { Ionicons } from '@expo/vector-icons';
 import * as AuthSession from 'expo-auth-session';
 import * as Google from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   KeyboardAvoidingView,
   Platform,
   SafeAreaView,
@@ -34,7 +35,17 @@ export default function LoginScreen() {
   const [emailError, setEmailError] = useState<string | null>(null);
 
   const router = useRouter();
+  const { fromLogout } = useLocalSearchParams<{ fromLogout?: string }>();
   const { requestEmailOtp, loginWithGoogle } = useAuth();
+
+  useEffect(() => {
+    if (fromLogout !== 'true') return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      BackHandler.exitApp();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [fromLogout]);
 
   // Setup Google Sign-In with expo-auth-session
   const [request, response, promptAsync] = Google.useIdTokenAuthRequest({

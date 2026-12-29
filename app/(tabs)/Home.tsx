@@ -1,15 +1,13 @@
 import {
   CreateGroupSkeleton,
-  FriendsListSkeleton,
   HomeGroupsSkeleton,
-  HomeSummarySkeleton,
+  HomeSummarySkeleton
 } from '@/components/ShimmerSkeleton';
 import { splitwiseApi } from '@/src/api/splitwiseService';
 import { Color } from '@/src/constants/color';
 import { QR_CONSTANTS } from '@/src/constants/qr';
-import { getShortDisplayName } from '@/src/utils/displayName';
 import { useAuth } from '@/src/context/AuthContext';
-import { QrUtils } from '@/src/utils/qrUtils';
+import { useRequireAuth } from '@/src/hooks/useRequireAuth';
 import {
   queryKeys,
   useAddFriendToGroup,
@@ -23,11 +21,11 @@ import {
   useVerifyAndAddGroupMember,
 } from '@/src/hooks/useSplitwise';
 import { GroupItem } from '@/src/types/splitwise';
+import { QrUtils } from '@/src/utils/qrUtils';
 import { Ionicons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
-import { useRouter } from 'expo-router';
-import React, { useEffect, useMemo, useState } from 'react';
-import QRCode from 'react-native-qrcode-svg';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -44,6 +42,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import QRCode from 'react-native-qrcode-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 function GroupListCard({
@@ -100,6 +99,7 @@ function GroupListCard({
 export default function GroupsScreen() {
   const router = useRouter();
   const { user } = useAuth();
+  const { isAuthenticated, requireAuth } = useRequireAuth();
   const queryClient = useQueryClient();
   const [qrModalVisible, setQrModalVisible] = useState(false);
   const emailInitial = QrUtils.getEmailInitial(user?.email, user?.name);
@@ -151,17 +151,28 @@ export default function GroupsScreen() {
     return 0;
   };
 
-  // Monthly individual expense calculation for current user (total expense share in current month)
+  // Monthly individual expense calculation for current user (total expense share in selected month)
+  const [selectedMonth, setSelectedMonth] = useState(() => new Date().getMonth());
+  const [selectedYear, setSelectedYear] = useState(() => new Date().getFullYear());
+  const [monthPickerVisible, setMonthPickerVisible] = useState(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      const now = new Date();
+      setSelectedMonth(now.getMonth());
+      setSelectedYear(now.getFullYear());
+    }, [])
+  );
+
+  const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
   const currentMonthUserExpense = useMemo(() => {
-    const now = new Date();
-    const currentMonth = now.getMonth();
-    const currentYear = now.getFullYear();
     const myId = user?.id || 'usr_me';
 
     let monthlyTotal = 0;
     allExpenses.forEach((exp) => {
       const expDate = new Date(exp.createdAt);
-      if (expDate.getMonth() === currentMonth && expDate.getFullYear() === currentYear) {
+      if (expDate.getMonth() === selectedMonth && expDate.getFullYear() === selectedYear) {
         if (exp.splits && exp.splits.length > 0) {
           const mySplit = exp.splits.find((s) => s.userId === myId || (myId === 'usr_me' && s.userId.includes('me')));
           if (mySplit) {
@@ -182,7 +193,7 @@ export default function GroupsScreen() {
       }
     });
     return monthlyTotal;
-  }, [allExpenses, user]);
+  }, [allExpenses, user, selectedMonth, selectedYear]);
 
   // Overall net balance calculation across all groups
   const overallNetBalance = useMemo(() => {
@@ -441,7 +452,7 @@ export default function GroupsScreen() {
         </View>
 
         <View style={styles.headerActions}>
-          <TouchableOpacity
+          {/* <TouchableOpacity
             style={styles.inviteButton}
             onPress={() => router.push('/(tabs)/Search')}
             activeOpacity={0.7}
@@ -451,6 +462,17 @@ export default function GroupsScreen() {
               <View style={styles.badge}>
                 <Text style={styles.badgeText}>{invitations.length}</Text>
               </View>
+            )}
+          </TouchableOpacity> */}
+          <TouchableOpacity
+            style={styles.profileHeaderBtn}
+            onPress={() => router.push('/(tabs)/Profile')}
+            activeOpacity={0.7}
+          >
+            {isAuthenticated ? (
+              <Text style={styles.profileHeaderText}>{emailInitial}</Text>
+            ) : (
+              <Ionicons name="person-outline" size={20} color={Color.primary} />
             )}
           </TouchableOpacity>
         </View>
@@ -512,18 +534,104 @@ export default function GroupsScreen() {
           <View style={styles.monthlySpendDivider} />
           <View style={styles.monthlySpendRow}>
             <View style={styles.monthlySpendLeft}>
-              <View style={styles.calendarIconCircle}>
+              <TouchableOpacity
+                style={styles.calendarIconCircle}
+                onPress={() => setMonthPickerVisible(true)}
+                activeOpacity={0.7}
+              >
                 <Ionicons name="calendar-outline" size={16} color={Color.primary} />
-              </View>
+              </TouchableOpacity>
               <View>
                 <Text style={styles.monthlySpendLabel}>Monthly Kharcha</Text>
-                <Text style={styles.monthlySpendSub}>Your share this month</Text>
+                <Text style={styles.monthlySpendSub}>
+                  Your share in {MONTH_NAMES[selectedMonth]} {selectedYear}
+                </Text>
               </View>
             </View>
             <Text style={styles.monthlySpendAmount}>
               ₹{currentMonthUserExpense ? currentMonthUserExpense.toFixed(2) : '0.00'}
             </Text>
           </View>
+
+          {/* Month Picker Modal */}
+          <Modal
+            visible={monthPickerVisible}
+            transparent
+            animationType="fade"
+            onRequestClose={() => setMonthPickerVisible(false)}
+          >
+            <TouchableOpacity
+              style={{
+                flex: 1,
+                backgroundColor: 'rgba(0,0,0,0.45)',
+                justifyContent: 'center',
+                alignItems: 'center',
+                padding: 24,
+              }}
+              activeOpacity={1}
+              onPress={() => setMonthPickerVisible(false)}
+            >
+              <View
+                style={{
+                  width: '100%',
+                  backgroundColor: Color.white,
+                  borderRadius: 16,
+                  padding: 18,
+                }}
+              >
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: 14,
+                  }}
+                >
+                  <TouchableOpacity onPress={() => setSelectedYear((y) => y - 1)} style={{ padding: 6 }}>
+                    <Ionicons name="chevron-back" size={20} color={Color.text} />
+                  </TouchableOpacity>
+                  <Text style={{ fontSize: 16, fontWeight: '700', color: Color.text }}>
+                    {selectedYear}
+                  </Text>
+                  <TouchableOpacity onPress={() => setSelectedYear((y) => y + 1)} style={{ padding: 6 }}>
+                    <Ionicons name="chevron-forward" size={20} color={Color.text} />
+                  </TouchableOpacity>
+                </View>
+
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {MONTH_NAMES.map((m, idx) => {
+                    const isSelected = idx === selectedMonth;
+                    return (
+                      <TouchableOpacity
+                        key={m}
+                        onPress={() => {
+                          setSelectedMonth(idx);
+                          setMonthPickerVisible(false);
+                        }}
+                        style={{
+                          width: '23%',
+                          paddingVertical: 10,
+                          borderRadius: 10,
+                          alignItems: 'center',
+                          backgroundColor: isSelected ? Color.primary : Color.background,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 13,
+                            fontWeight: '600',
+                            color: isSelected ? Color.white : Color.text,
+                          }}
+                        >
+                          {m}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+            </TouchableOpacity>
+          </Modal>
         </View>
       )}
 
@@ -592,6 +700,7 @@ export default function GroupsScreen() {
           style={styles.fab}
           activeOpacity={0.85}
           onPress={() => {
+            if (!requireAuth('add an expense')) return;
             if (groups.length === 0) {
               setModalVisible(true);
             } else {
@@ -607,7 +716,10 @@ export default function GroupsScreen() {
         <TouchableOpacity
           style={styles.secondaryFab}
           activeOpacity={0.85}
-          onPress={() => setModalVisible(true)}
+          onPress={() => {
+            if (!requireAuth('create a group')) return;
+            setModalVisible(true);
+          }}
         >
           <Ionicons name="people" size={18} color={Color.primary} />
           <Text style={styles.secondaryFabText}>New Group</Text>
@@ -665,22 +777,22 @@ export default function GroupsScreen() {
               <Text style={styles.fieldLabel}>Group Name *</Text>
               <TextInput
                 style={styles.modalInput}
-                placeholder="e.g. Goa Trip 2026, Flat 402, Friends"
+                placeholder=" group name ....."
                 placeholderTextColor={Color.textMuted}
                 value={newGroupName}
                 onChangeText={setNewGroupName}
               />
 
-              <Text style={styles.fieldLabel}>Description</Text>
+              {/* <Text style={styles.fieldLabel}>Description</Text>
               <TextInput
                 style={styles.modalInput}
                 placeholder="Short description or purpose..."
                 placeholderTextColor={Color.textMuted}
                 value={newGroupDesc}
                 onChangeText={setNewGroupDesc}
-              />
+              /> */}
 
-              <View style={styles.modalActionsRow}>
+              {/* <View style={styles.modalActionsRow}>
                 <TouchableOpacity
                   style={styles.modalCancelBtn}
                   onPress={handleCancelCreateGroup}
@@ -708,7 +820,7 @@ export default function GroupsScreen() {
                     <Text style={styles.modalSubmitBtnText}>Create Group</Text>
                   )}
                 </TouchableOpacity>
-              </View>
+              </View> */}
                 </>
               )}
             </ScrollView>
@@ -876,6 +988,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 1,
     borderColor: Color.border,
+  },
+  profileHeaderBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: Color.primaryLight || '#EEF2FF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: Color.primary,
+  },
+  profileHeaderText: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: Color.primary,
   },
   badge: {
     position: 'absolute',

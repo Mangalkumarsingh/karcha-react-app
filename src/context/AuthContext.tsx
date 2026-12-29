@@ -1,6 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useQueryClient } from '@tanstack/react-query';
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { clearAccessToken, getAccessToken, initToken, setAccessToken } from '../api/client';
+import { Platform } from 'react-native';
+import api, { clearAccessToken, getAccessToken, initToken, setAccessToken } from '../api/client';
+import { registerForPushNotificationsAsync } from '../utils/notifications';
 import { splitwiseApi } from '../api/splitwiseService';
 import { AuthResponse, RequestEmailOtpResponse, User } from '../types/splitwise';
 
@@ -23,6 +26,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
+  const queryClient = useQueryClient();
   const [token, setTokenState] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -65,6 +69,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     bootstrapAsync();
   }, []);
 
+  // Register Expo push token whenever user is authenticated
+  useEffect(() => {
+    if (!token) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const pushToken = await registerForPushNotificationsAsync();
+        if (pushToken && !cancelled) {
+          await api.post('/api/v1/notifications/register-token', {
+            token: pushToken,
+            platform: Platform.OS,
+          });
+        }
+      } catch (err) {
+        console.warn('[Notifications] Failed to register push token:', err);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
   const login = async (newToken: string, profile?: User) => {
     setTokenState(newToken);
     await setAccessToken(newToken);
@@ -88,6 +116,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const logout = async () => {
     setTokenState(null);
     setUser(null);
+    queryClient.clear();
     await clearAccessToken();
     await AsyncStorage.removeItem('userProfile');
   };

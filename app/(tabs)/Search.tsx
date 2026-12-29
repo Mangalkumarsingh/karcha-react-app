@@ -1,12 +1,12 @@
-import { splitwiseApi } from '@/src/api/splitwiseService';
 import { SearchActivitySkeleton } from '@/components/ShimmerSkeleton';
+import { splitwiseApi } from '@/src/api/splitwiseService';
 import { Color } from '@/src/constants/color';
 import { useMyGroups } from '@/src/hooks/useSplitwise';
 import { GroupExpenseActivityItem } from '@/src/types/splitwise';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import React, { useState } from 'react';
+import { useState } from 'react';
 import {
   FlatList,
   RefreshControl,
@@ -138,14 +138,14 @@ export default function ActivityScreen() {
       {/* Header */}
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Activity</Text>
-        <Text style={styles.headerSubtitle}>
+        {/* <Text style={styles.headerSubtitle}>
           Expense history ({selectedDays} days)
-        </Text>
+        </Text> */}
       </View>
 
       {/* Date Wheel Selector (7, 30, 60 Days) */}
       <View style={styles.wheelContainer}>
-        <Text style={styles.wheelLabel}>Timeframe</Text>
+        {/* <Text style={styles.wheelLabel}>Timeframe</Text> */}
         <View style={styles.wheelTrack}>
           {DAY_OPTIONS.map((days) => {
             const isSelected = selectedDays === days;
@@ -171,22 +171,22 @@ export default function ActivityScreen() {
       </View>
 
       {/* Summary Banner */}
-      {groups.length > 0 && activityData && (
-        <View style={styles.summaryCard}>
-          <View>
+      {/* {groups.length > 0 && activityData && ( */}
+        {/*  <View style={styles.summaryCard}> */}
+          {/* <View>
             <Text style={styles.summaryLabel}>Total Expenses</Text>
             <Text style={styles.summaryCount}>
               {activityData.totalCount} {activityData.totalCount === 1 ? 'item' : 'items'}
             </Text>
-          </View>
-          <View style={{ alignItems: 'flex-end' }}>
+          </View> */}
+          {/* <View style={{ alignItems: 'flex-end' }}>
             <Text style={styles.summaryLabel}>Total Amount</Text>
             <Text style={styles.summaryAmount}>
               ₹{Number(activityData.totalAmount || 0).toFixed(2)}
             </Text>
-          </View>
-        </View>
-      )}
+          </View> */}
+        {/* // </View> */}
+      {/* )} */}
 
       {/* Activity List */}
       {loadingGroups || loadingActivity ? (

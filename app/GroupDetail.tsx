@@ -519,21 +519,6 @@ export default function GroupDetailScreen() {
           <Ionicons name="arrow-back" size={24} color={Color.text} />
         </TouchableOpacity>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={() =>
-              router.push({
-                pathname: '/AddGroupMembers',
-                params: { groupId: id, groupName: group?.name || '' },
-              })
-            }
-            activeOpacity={0.7}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          >
-            <Ionicons name="person-add-outline" size={22} color={Color.primary} />
-          </TouchableOpacity>
-
         <TouchableOpacity
           style={styles.backButton}
           onPress={() => setMenuVisible(true)}
@@ -542,7 +527,6 @@ export default function GroupDetailScreen() {
         >
           <Ionicons name="ellipsis-vertical" size={22} color={Color.text} />
         </TouchableOpacity>
-        </View>
       </View>
 
       {/* Main Single Scrollable FlatList */}
@@ -601,6 +585,22 @@ export default function GroupDetailScreen() {
             <Text style={styles.menuTitle} numberOfLines={1}>
               {group?.name || 'Group Options'}
             </Text>
+
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => {
+                setMenuVisible(false);
+                router.push({
+                  pathname: '/AddGroupMembers',
+                  params: { groupId: id, groupName: group?.name || '' },
+                });
+              }}
+            >
+              <Ionicons name="person-add-outline" size={20} color={Color.primary} />
+              <Text style={styles.menuItemText}>Add Member</Text>
+            </TouchableOpacity>
+
+            <View style={styles.menuDivider} />
 
             <TouchableOpacity style={styles.menuItem} onPress={handleOpenRename}>
               <Ionicons name="create-outline" size={20} color={Color.text} />

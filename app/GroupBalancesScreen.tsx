@@ -1,12 +1,12 @@
 import { GroupBalancesSkeleton } from '@/components/ShimmerSkeleton';
 import { Color } from '@/src/constants/color';
-import { getShortDisplayName } from '@/src/utils/displayName';
 import { useAuth } from '@/src/context/AuthContext';
 import { useGroupBalances, useGroupDetails } from '@/src/hooks/useSplitwise';
 import { MemberBalance, SuggestedTransfer } from '@/src/types/splitwise';
+import { getShortDisplayName } from '@/src/utils/displayName';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import {
   FlatList,
   RefreshControl,
@@ -248,19 +248,19 @@ export default function GroupBalancesScreen() {
               <Text style={styles.sectionSub}>Net balance</Text>
             </View>
           }
-          ListFooterComponent={
-            memberBalances.length > 0 ? (
-              <View style={styles.memberPositionsSection}>
-                <View style={styles.sectionHeaderRow}>
-                  <Text style={styles.sectionTitle}>Total Member Balances</Text>
-                  <Text style={styles.sectionSub}>Individual net positions</Text>
-                </View>
-                <View style={styles.memberPositionsCard}>
-                  {memberBalances.map(renderMemberNetPosition)}
-                </View>
-              </View>
-            ) : null
-          }
+          // ListFooterComponent={
+          //   memberBalances.length > 0 ? (
+          //     <View style={styles.memberPositionsSection}>
+          //       <View style={styles.sectionHeaderRow}>
+          //         <Text style={styles.sectionTitle}>Total Member Balances</Text>
+          //         <Text style={styles.sectionSub}>Individual net positions</Text>
+          //       </View>
+          //       <View style={styles.memberPositionsCard}>
+          //         {memberBalances.map(renderMemberNetPosition)}
+          //       </View>
+          //     </View>
+          //   ) : null
+          // }
         />
       )}
     </SafeAreaView>

@@ -1,10 +1,7 @@
 import { FriendsListSkeleton } from '@/components/ShimmerSkeleton';
 import { Color } from '@/src/constants/color';
-import { getShortDisplayName } from '@/src/utils/displayName';
 import { QR_CONSTANTS } from '@/src/constants/qr';
 import { useAuth } from '@/src/context/AuthContext';
-import { FeedbackUtils } from '@/src/utils/feedback';
-import { QrUtils } from '@/src/utils/qrUtils';
 import {
   useAddFriendByQr,
   useFriends,
@@ -12,9 +9,12 @@ import {
   useRequestGroupMemberOtp,
   useVerifyAndAddGroupMember,
 } from '@/src/hooks/useSplitwise';
+import { getShortDisplayName } from '@/src/utils/displayName';
+import { FeedbackUtils } from '@/src/utils/feedback';
+import { QrUtils } from '@/src/utils/qrUtils';
 import { Ionicons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -27,9 +27,8 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  ToastAndroid,
   TouchableOpacity,
-  View,
+  View
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -203,9 +202,9 @@ export default function FriendsScreen() {
       {/* Header */}
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Friends</Text>
-        <Text style={styles.headerSubtitle}>
+        {/* <Text style={styles.headerSubtitle}>
           {friends.length} {friends.length === 1 ? 'verified friend' : 'verified friends'}
-        </Text>
+        </Text> */}
       </View>
 
       <KeyboardAvoidingView
@@ -228,14 +227,33 @@ export default function FriendsScreen() {
           <View style={styles.card}>
             <View style={styles.cardHeaderRow}>
               <Text style={styles.sectionTitle}>Add New Friend</Text>
-              <TouchableOpacity
-                style={styles.scanQrPillBtn}
-                onPress={handleOpenScanner}
-                activeOpacity={0.8}
-              >
-                <Ionicons name="qr-code-outline" size={16} color={Color.white} />
-                <Text style={styles.scanQrPillText}>Scan QR</Text>
-              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <TouchableOpacity
+                  style={[styles.scanQrPillBtn, { backgroundColor: Color.primaryLight || '#EEF2FF' }]}
+                  onPress={async () => {
+                    try {
+                      const inviter = user?.name || user?.email || 'your friend';
+                      await Share.share({
+                        message: `Hey! Join me on Kharcha to split expenses easily. Connect with me using my email: ${user?.email || ''}`,
+                      });
+                    } catch {
+                      // User cancelled share
+                    }
+                  }}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons name="share-social-outline" size={16} color={Color.primary} />
+                  <Text style={[styles.scanQrPillText, { color: Color.primary }]}>Share</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.scanQrPillBtn}
+                  onPress={handleOpenScanner}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons name="qr-code-outline" size={16} color={Color.white} />
+                  <Text style={styles.scanQrPillText}>Scan QR</Text>
+                </TouchableOpacity>
+              </View>
             </View>
             <Text style={styles.sectionSubtitle}>
               Verify a friend via email OTP or scan their Kharcha QR code to connect instantly.

@@ -15,15 +15,11 @@ export default function SplashScreen() {
     if (isLoading) return;
 
     const timer = setTimeout(() => {
-      if (isAuthenticated) {
-        router.replace('/(tabs)/Home');
-      } else {
-        router.replace('/auth/Login');
-      }
+      router.replace('/(tabs)/Home');
     }, 1500);
 
     return () => clearTimeout(timer);
-  }, [isLoading, isAuthenticated, router]);
+  }, [isLoading, router]);
 
   return (
     <SafeAreaView style={styles.container}>
